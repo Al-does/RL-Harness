@@ -516,3 +516,100 @@ def test_subspaces_full_rank_and_spec_validation():
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 
+
+def test_review_regressions():
+    # 1. Controlled edge-emitting delay=1 is explicitly rejected
+    k_v2 = gol_controlled_kernels(variant=2, speed="half", coarse=False)
+    with pytest.raises(ValueError, match="controlled edge-emitting specs"):
+        AuditSpec.from_controlled_edges(
+            k_v2,
+            reward_on_dest_state=[0.0, 0.0, 1.0, 0.0],
+            episode_length=8,
+            delay=1,
+            reset_emission=True,
+        )
+
+    # 2. Zero reward matrix produces zero finite-horizon reward rank (no invented QR directions)
+    model = _symmetric_two_state_hmm(stay=0.9, emit_acc=0.8)
+    zero_spec = AuditSpec.from_hmm_model(
+        model,
+        reward_matrix=np.zeros((2, 2), dtype=np.float64),
+        episode_length=16,
+    )
+    zero_sub = analyze_subspaces(zero_spec)
+    assert zero_sub.immediate_reward_rank == 0
+    assert zero_sub.finite_horizon_reward_rank == 0
+    assert zero_sub.finite_horizon_null_dim == 1
+
+    # 3. One-step episode caps Krylov depth at episode_length=1
+    wing_h1 = AuditSpec.from_hmm_model(
+        wing_model(alpha=0.94, x=0.4),
+        reward_mode="next_token",
+        episode_length=1,
+    )
+    sub_h1 = analyze_subspaces(wing_h1)
+    assert sub_h1.finite_horizon_null_dim == sub_h1.immediate_null_dim == 1
+
+    # 4. Coupled action-dependent transitions & emissions never assign mass to impossible tokens
+    t_coupled = np.array(
+        [
+            [[1.0, 0.0], [1.0, 0.0]],  # action 0 always moves to state 0
+            [[0.0, 1.0], [0.0, 1.0]],  # action 1 always moves to state 1
+        ],
+        dtype=np.float64,
+    )
+    e_coupled = np.array(
+        [
+            [[1.0, 0.0], [0.0, 1.0]],  # under action 0: state 0 emits token 0
+            [[0.0, 1.0], [1.0, 0.0]],  # under action 1: state 1 emits token 0
+        ],
+        dtype=np.float64,
+    )
+    coupled_spec = AuditSpec.from_controlled_transitions(
+        t_coupled,
+        e_coupled,
+        initial_distribution=np.array([0.5, 0.5]),
+        reward_matrix=np.array([[1.0, 0.0], [0.0, 1.0]]),
+        episode_length=16,
+        delay=0,
+        reset_emission=False,
+    )
+    coupled_dyn = analyze_dynamics(coupled_spec)
+    # Token 1 is impossible under both actions (action 0 -> s0 -> tok 0; action 1 -> s1 -> tok 0)
+    assert np.allclose(coupled_dyn.token_marginal, [1.0, 0.0], atol=1e-12)
+    assert np.allclose(coupled_dyn.finite_horizon_token_marginal, [1.0, 0.0], atol=1e-12)
+
+    # 5. Reducible chain with transient start excludes transient state from stationary distribution
+    t_reducible = np.array(
+        [
+            [0.0, 1.0, 0.0],  # transient state 0 -> absorbing state 1
+            [0.0, 1.0, 0.0],  # absorbing state 1
+            [0.0, 0.0, 1.0],  # absorbing state 2
+        ],
+        dtype=np.float64,
+    )
+    e_reducible = np.array([[1.0, 0.0], [0.0, 1.0], [0.5, 0.5]], dtype=np.float64)
+    red_model = HMMModel(
+        initial_distribution=np.array([1.0, 0.0, 0.0]),
+        transition_matrix=t_reducible,
+        emission_matrix=e_reducible,
+    )
+    red_dyn = analyze_dynamics(red_model)
+    assert red_dyn.is_ergodic is False
+    assert np.allclose(red_dyn.stationary_distribution, [0.0, 1.0, 0.0], atol=1e-12)
+
+    # 6. Truncated PBVI never raises bayes_ub above certified FIB/QMDP upper bound
+    ctrl_spec = _switching_bandit_controlled_spec(stay=0.9, emit_acc=0.75, episode_length=20)
+    ctrl_base = evaluate_baselines(
+        ctrl_spec, suffix_ks=(1,), n_episodes=16, seed=42, pbvi_beliefs=32, pbvi_max_iters=8
+    )
+    assert ctrl_base.fib_upper_bound is not None
+    assert ctrl_base.qmdp_upper_bound is not None
+    assert ctrl_base.bayes_lb if hasattr(ctrl_base, "bayes_lb") else True
+    assert ctrl_base.bayes_lower_bound <= ctrl_base.bayes_value + 1e-12
+    assert ctrl_base.bayes_value <= ctrl_base.bayes_upper_bound + 1e-12
+    assert ctrl_base.bayes_upper_bound <= min(
+        ctrl_base.fib_upper_bound, ctrl_base.qmdp_upper_bound
+    ) + 1e-12
+
+
