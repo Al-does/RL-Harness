@@ -40,7 +40,9 @@ deployed endpoint uses RunPod's managed Flash runtime. It accepts the managed
 Python 3.12, Torch `>=2.9,<3`, and CUDA runtime `>=12.8`; exact observed
 versions are recorded in durable results.
 
-Serverless default remote profile is `cuda4090_gpuinfer`. A non-smoke trial on
+Serverless `--runtime jax` jobs use a dedicated [locked CUDA image](../devops/serverless/README.md#build-a-jax-cuda-13-worker)
+and default to `cuda4090` with a single process and no Ray runners.
+The legacy default profile is `cuda4090_gpuinfer`. A non-smoke trial on
 that profile requests `1.0 + 8×0.1 = 1.8` GPUs and is rejected on a 1-GPU
 endpoint. Use `--smoke`, `--hardware cuda4090`, or a larger GPU count.
 
@@ -108,7 +110,6 @@ persisted locally so `status` and `watch` can recover interrupted monitoring.
 
 ## Image cold-start (structural)
 
-See `devops/runpod/execution/image_coldstart.md`. Short version: Torch CUDA
-wheels dominate image size; Serverless already layers only the SDK + handler on
-the Pods digest; cold-start cost is reduced by endpoint reuse, Flashboot, and
-failing preflight before pull—not by raising queue timeouts.
+The JAX image caches experiment dependencies independently of recipe code.
+The legacy worker layers the SDK and handler on the Pods digest.
+See `devops/runpod/execution/image_coldstart.md`.

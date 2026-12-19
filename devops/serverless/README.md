@@ -75,7 +75,42 @@ With `--upload-artifacts`, the JAX runner queues each scheduled checkpoint for
 B2 publication during training. Choose checkpoint steps in the recipe.
 Only completed uploads survive loss of the ephemeral worker.
 
-## Publish the worker image
+## Build a JAX CUDA 13 worker
+
+Use clean sibling checkouts at the two commits to be launched. Run from the
+harness root with BuildKit and the experiment fork at `../rl-experiments`.
+The experiment's Python 3.13 lock must include the editable `../rl-harness`,
+`rl-harness[storage]` for B2, and a `jax-cuda` group with `jax[cuda13]`.
+Both projects use setuptools for their editable builds.
+
+```bash
+EXPERIMENT_SHA=$(git -C ../rl-experiments rev-parse HEAD)
+HARNESS_SHA=$(git rev-parse HEAD)
+TAG=rlh-serverless-jax:${HARNESS_SHA:0:12}-${EXPERIMENT_SHA:0:12}
+docker buildx build --load --platform linux/amd64 \
+  --build-context experiment=../rl-experiments \
+  -f devops/serverless/Dockerfile.jax -t "$TAG" .
+docker run --rm --network none --entrypoint /opt/jax/bin/python "$TAG" \
+  -c 'from importlib.metadata import version; print(version("jax"), version("jax-cuda13-plugin"))'
+```
+
+The image pins Python and uv by digest. It installs the RunPod SDK, MLflow
+and B2 client separately from the experiment environment. The build mounts
+the two project manifests and the experiment lock to preinstall third-party
+wheels with `uv sync --locked --no-default-groups --group jax-cuda`.
+At startup the handler checks out the requested SHAs and syncs the editable
+projects offline against that lock. Recipe edits can reuse the same image.
+Rebuild for changed dependencies, handler code or baked execution helpers.
+The SDK dependency pins and their regeneration command live in
+`worker-requirements.txt`.
+
+For deployment, push the verified tag to a public registry, resolve its
+Linux/amd64 image manifest digest and verify anonymous pull. Set `IMAGE` to the
+resulting `ghcr.io/OWNER/rl-harness-runpod-serverless-jax@sha256:…`.
+The local build has no published JAX digest. The first GPU validation
+requires a supervised smoke job and hash-verified retrieval after cleanup.
+
+## Legacy worker image
 
 The Serverless Dockerfile derives from the digest-pinned Pods image, preserving
 Python 3.13, Ray 2.56.0, Torch 2.12.1, Gymnasium 1.2.2, and CUDA 13. It adds the
@@ -94,7 +129,7 @@ package settings; GHCR packages default to private even for public repositories.
 The CLI accepts only digest-pinned references and never stores registry
 credentials in RunPod.
 
-The worker for this revision is published at:
+Use this published digest with legacy recipes and their matching revisions:
 
 ```text
 ghcr.io/al-does/rl-harness-runpod-serverless@sha256:6497d446f14046c581e188fbb60bea4253684b6d5a72655e9a8265967bdcfcab
@@ -122,21 +157,27 @@ available to the experiment.
 
 ## Dry run, then launch
 
-Use full 40-character commit SHAs:
+For JAX use the public JAX image digest and full 40-character commit SHAs.
+`--experiment-repo` resolves the fork's origin. From inside the experiment
+checkout the launcher discovers it automatically. An explicit
+`--experiment-repo-url https://github.com/OWNER/REPO.git` takes precedence.
 
 ```bash
 uv run python -m devops.serverless.provision up \
-  --experiment-ref EXPERIMENT_SHA \
-  --library-ref HARNESS_SHA \
+  --experiment-repo ../rl-experiments \
+  --experiment-ref "$EXPERIMENT_SHA" \
+  --library-ref "$HARNESS_SHA" \
   --image "$IMAGE" \
   --run-name serverless-smoke \
-  --run "rl-harness experiments.study.condition.experiment --smoke --upload-artifacts --run-id serverless-smoke" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --upload-artifacts --run-id serverless-smoke" \
   --max-age 1 --queue-timeout 30 --ttl 1.75 \
   --max-price 1.25 --max-estimated-cost 2.75 \
-  --forward-b2 --self-destruct --dry-run
+  --forward-b2 --dry-run
 ```
 
-Review the full-TTL estimate. Repeat the identical command without `--dry-run`
+Check the fork URL, runtime, SHAs, image, resource plan and full-TTL estimate.
+For legacy jobs use the legacy digest and omit `--runtime jax`.
+Repeat the identical command without `--dry-run`
 and add `--yes`. The command does not detach; wait for verified completion and
 endpoint cleanup:
 
@@ -149,10 +190,12 @@ The worker writes `serverless_result.json` before that push. It validates
 `run_manifest.json` and `remote_artifacts.json`: completion, nonempty hashed
 uploads, a checkpoint-like artifact, and positive `training_iteration` are
 mandatory. For JAX the handler reports the completed update count as
-`training_iteration`. It checks the absolute budget, step count, uploaded
-metrics and final checkpoint state and metadata. This requires a rebuilt
-worker image with the updated handler and CUDA JAX dependencies. The
-published legacy image above predates this support.
+`training_iteration`. The JAX worker runs the harness's compiled CUDA probe
+in a short-lived process and restricts the training backend to CUDA. It checks
+the run's GPU evidence, absolute budget, step count, uploaded metrics and
+final checkpoint state and metadata. The launcher requires the CUDA 13 and
+JAX versions, experiment lock SHA-256 and canonical durability key. Use
+that key with `retrieve --manifest-key` to verify both artifacts and results.
 
 Legacy training evidence may come from harness `progress.jsonl` or an
 uploaded Ray Tune `runtime.artifacts_dir/tune/**/result.json`; Tune evidence is

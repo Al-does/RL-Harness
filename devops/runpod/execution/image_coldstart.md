@@ -10,14 +10,18 @@ Pods image (`devops/runpod/pods/Dockerfile`):
    scipy, boto3, mlflow-skinny
 4. Tiny final `COPY` of `container_entrypoint.py` only
 
-Serverless image (`devops/serverless/Dockerfile`):
+Legacy Serverless image (`devops/serverless/Dockerfile`):
 
 1. `FROM` the digest-pinned Pods image
 2. `uv pip install runpod`
 3. `COPY` handler only
 
-`.dockerignore` for Serverless keeps the build context to the handler file so
-source trees never invalidate the heavy dependency layer.
+JAX Serverless image (`devops/serverless/Dockerfile.jax`):
+
+1. Digest-pinned Python and uv with a separate locked worker SDK environment.
+2. Preinstalled CUDA 13 wheels from the experiment fork's `uv.lock`.
+3. Handler, GPU probe and durability/publication helpers. The two editable
+   projects are installed offline at startup. See the [build instructions](../../serverless/README.md#build-a-jax-cuda-13-worker).
 
 ## What dominates cold start
 

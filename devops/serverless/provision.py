@@ -10,10 +10,12 @@ import shlex
 import sys
 import time
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from devops.git_targets import experiment_checkout, resolve_target
 from devops.runpod.execution.fallback import FallbackPolicy, decide_fallback
 from devops.runpod.execution.phases import (
     JobReport,
@@ -24,10 +26,12 @@ from devops.runpod.execution.phases import (
 from devops.runpod.execution.preflight import PreflightError, run_preflight
 from devops.runpod.execution.progress import classify_provider_status, emit_phase
 from devops.runpod.execution.resources_plan import print_resource_cost_plan
+from harness.resources import parse_hardware_from_argv
 from harness.storage.b2 import b2_env_for_remote
 
 from .client import ServerlessClient, ServerlessClientError, resolve_api_key
-from .config import CONFIG, ServerlessConfig
+from .config import CONFIG, LEGACY_IMAGE_DIGEST, ServerlessConfig
+from .handler import requested_runtime
 from .redaction import redact_metadata, redact_sensitive, sensitive_values
 from .retrieve import load_manifest, retrieve_manifest_artifacts
 
@@ -49,6 +53,12 @@ _SAFE_OUTPUT_FIELDS = {
     "job_id",
     "gpu_name",
     "cuda_version",
+    "runtime",
+    "jax_version",
+    "jaxlib_version",
+    "jax_cuda_plugin_version",
+    "optax_version",
+    "lock_sha256",
     "ray_version",
     "torch_version",
     "gymnasium_version",
@@ -142,7 +152,7 @@ def parse_run_command(run_cmd: str, run_name: str) -> list[str]:
         raise ValueError(
             "--run must invoke an experiments.*.experiment module"
         )
-    if argv.count("--upload-artifacts") != 1:
+    if argv.count("--upload-artifacts") != 1 or "--no-upload-artifacts" in argv:
         raise ValueError("--run must include --upload-artifacts exactly once")
     run_ids: list[str] = []
     for index, value in enumerate(argv):
@@ -307,6 +317,9 @@ def terminal_output_proves_success(
     workload success.
     """
     safe = sanitize_terminal_output(output)
+    expected_runtime = entry.get("runtime") if entry else None
+    if expected_runtime and expected_runtime != safe.get("runtime", "legacy"):
+        return False
     required_strings = (
         "experiment_sha",
         "library_sha",
@@ -316,6 +329,26 @@ def terminal_output_proves_success(
         "remote_manifest_key",
         "serverless_result_key",
     )
+    if safe.get("runtime") == "jax":
+        required_strings += (
+            "canonical_manifest_key",
+            "gpu_name",
+            "jax_version",
+            "jaxlib_version",
+            "jax_cuda_plugin_version",
+            "optax_version",
+        )
+        if (
+            safe.get("workload_success") is not True
+            or type(safe.get("training_iteration")) is not int
+            or type(safe.get("artifact_file_count")) is not int
+            or not str(safe.get("cuda_version")).startswith("13.")
+            or not re.fullmatch(r"[0-9a-f]{64}", str(safe.get("lock_sha256")))
+            or not str(safe.get("canonical_manifest_key")).endswith(
+                "/metadata/durability_manifest.json"
+            )
+        ):
+            return False
     workload_flag = safe.get("workload_success")
     status_ok = safe.get("status") == "completed" or workload_flag is True
     valid = bool(
@@ -516,12 +549,18 @@ def build_job_request(
         "library_repo_url": cfg.LIBRARY_REPO_URL,
         "library_ref": library_ref,
         "image_digest": image_digest,
-        "ray_version": cfg.RAY_VERSION,
-        "torch_version": cfg.TORCH_VERSION,
-        "gymnasium_version": cfg.GYMNASIUM_VERSION,
         "push_results": push_results,
         "results_branch": results_branch,
     }
+    # Flash also uses this builder with its own legacy worker contract.
+    if isinstance(cfg, ServerlessConfig) and requested_runtime(run_argv) == "jax":
+        job_input["runtime"] = "jax"
+    else:
+        job_input.update(
+            ray_version=cfg.RAY_VERSION,
+            torch_version=cfg.TORCH_VERSION,
+            gymnasium_version=cfg.GYMNASIUM_VERSION,
+        )
     return {
         "input": job_input,
         "policy": {
@@ -615,11 +654,24 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         library_ref = _require_sha(args.library_ref, "--library-ref")
         image, image_digest = resolve_image(args.image or cfg.IMAGE)
         run_argv = parse_run_command(args.run, args.run_name)
+        runtime = requested_runtime(run_argv)
+        if runtime == "jax":
+            if image_digest == LEGACY_IMAGE_DIGEST:
+                raise ValueError("--runtime jax requires a JAX worker image digest")
+            profile, _ = parse_hardware_from_argv(run_argv, default_profile="cuda4090")
+            if profile != "cuda4090":
+                raise ValueError("Serverless JAX requires --hardware cuda4090 or auto")
+        target = resolve_target(
+            args.experiment_repo_url,
+            experiment_checkout(args.experiment_repo),
+            default=cfg.EXPERIMENT_REPO_URL,
+        )
+        cfg = replace(cfg, EXPERIMENT_REPO_URL=target.url)
         env = build_endpoint_env(
             github_token=github_token,
             forward_b2=True,
         )
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(error)
         return 2
     local_secrets = _known_local_secrets(*sensitive_values(env))
@@ -669,9 +721,6 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         "resolving refs, verifying fetchability, resources, and image",
         at=_utc_now(),
     )
-    if not cfg.EXPERIMENT_REPO_URL:
-        print("Experiment clone URL is required; configure EXPERIMENT_REPO_URL")
-        return 2
     try:
         plan = run_preflight(
             experiment_ref=experiment_ref,
@@ -682,7 +731,7 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
             run_argv=run_argv,
             available_gpus=float(cfg.GPU_COUNT),
             estimate=estimate,
-            default_profile="cuda4090_gpuinfer",
+            default_profile="cuda4090" if runtime == "jax" else "cuda4090_gpuinfer",
             github_token=github_token,
             verify_image=not bool(getattr(args, "skip_image_probe", False)),
             verify_remote_refs=not bool(
@@ -692,6 +741,13 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         experiment_ref = plan.experiment.resolved_sha
         library_ref = plan.library.resolved_sha
         image_digest = plan.image_digest
+        if runtime == "jax":
+            # The shared preflight estimates Ray runners for non-smoke jobs.
+            # JAX batches environments on the single learner device.
+            plan.resource_contract = replace(
+                plan.resource_contract, num_env_runners=0, estimated_cpus=1.0, notes=()
+            )
+            plan.notes = ["JAX uses one process with no Ray environment runners"]
     except PreflightError as error:
         emit_phase(
             report,
@@ -719,6 +775,8 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         at=_utc_now(),
     )
     print_resource_cost_plan(plan, backend="serverless")
+    print(f"  experiment URL:  {cfg.EXPERIMENT_REPO_URL}")
+    print(f"  runtime:         {runtime}")
     print(
         f"  policy:         {cfg.GPU_POOLS[0]} x{cfg.GPU_COUNT}, workers "
         f"{cfg.WORKERS_MIN}..{cfg.WORKERS_MAX}, idle {cfg.IDLE_TIMEOUT_S}s, "
@@ -800,6 +858,8 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
             endpoint = client.get_endpoint(endpoint_id)
             if not isinstance(endpoint, dict) or not endpoint.get("id"):
                 raise RuntimeError(f"reuse-endpoint {endpoint_id} not found")
+            if runtime == "jax":
+                validate_endpoint_response(endpoint, create_request)
             created_at = time.time()
             name = str(endpoint.get("name") or name)
         else:
@@ -822,6 +882,7 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
             "estimated_cost": estimate,
             "phases": report.to_dict()["phases"],
             "resource_contract": plan.resource_contract.to_dict(),
+            "runtime": runtime,
             "fallback_policy": fallback_policy.value,
             "reused_endpoint": reused,
         }
@@ -832,7 +893,7 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         entry["endpoint_policy_verified"] = True
         _record(state, entry)
         save_state(state, cfg)
-        if not reused:
+        if not reused or runtime == "jax":
             cuda_endpoint = client.update_endpoint_cuda_policy(endpoint_id)
             validate_cuda_policy_response(
                 cuda_endpoint,
@@ -965,6 +1026,8 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
                     report.canonical_manifest_key = terminal_output.get(
                         "canonical_manifest_key"
                     )
+                    if report.canonical_manifest_key:
+                        print(f"  canonical_manifest_key={report.canonical_manifest_key}")
                     if pub_status in {"failed", "warning"}:
                         print(
                             "  workload_success=true; publication_status="
@@ -1514,6 +1577,8 @@ def build_parser() -> argparse.ArgumentParser:
         "up", help="create, monitor, verify, and clean one disposable job"
     )
     up.add_argument("--run", required=True, metavar="CMD")
+    up.add_argument("--experiment-repo", metavar="PATH")
+    up.add_argument("--experiment-repo-url", metavar="URL")
     up.add_argument(
         "--experiment-ref", "--commit", dest="experiment_ref", required=True
     )

@@ -1,0 +1,8 @@
+**
+!pyproject.toml
+!devops/serverless/worker-requirements.txt
+!devops/serverless/handler.py
+!devops/serverless/jax_preflight.py
+!devops/runpod/execution/__init__.py
+!devops/runpod/execution/durability.py
+!devops/runpod/execution/publication.py

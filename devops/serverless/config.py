@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+LEGACY_IMAGE_DIGEST = "sha256:6497d446f14046c581e188fbb60bea4253684b6d5a72655e9a8265967bdcfcab"
 
 
 @dataclass(frozen=True)
