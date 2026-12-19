@@ -162,7 +162,7 @@ def test_episode_replay_samples_only_written_rows_and_wraps_in_lockstep():
 
 
 def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(tmp_path):
-    model = MLPActorCritic(1, 2, hidden_sizes=(4,))
+    model = MLPActorCritic(1, 2, hidden_sizes=(4,), with_value=False)
     config = SACConfig(
         num_envs=2,
         num_steps=2,
