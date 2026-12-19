@@ -3,7 +3,7 @@
 This repository is the shared **rl-harness** library. Personal experiment
 recipes live in separate researcher repos (forks of
 `rl-experiments`) that editable-depend on a sibling checkout of this
-library. Read `docs/generic_harness_refactor.md` before making structural
+library. Read `docs/generic_harness_overview.md` before making structural
 changes, and `docs/multi_repo.md` for the two-repo workflow.
 
 ## Ownership
@@ -11,7 +11,7 @@ changes, and `docs/multi_repo.md` for the two-repo workflow.
 - `harness/`: execution mechanics, runtime context, artifacts, hardware, and
   thin CLIs. It must not know any named experiment or environment.
 - `learners/`: reusable models, collectors and algorithm updates.
-- `losses/`: reusable objective primitives and cooperative Learner extensions.
+- `losses/`: reusable objective primitives and training-only auxiliary heads.
 - `analysis/`: reusable checkpoint, rollout, probe, metric, and plotting tools.
 - `envs/`: reusable JAX simulators, Gymnasium adapters and domain logic.
 - `devops/`: infrastructure and remote execution mechanics.
@@ -34,8 +34,7 @@ config, model, Learner, losses, hyperparameters, budget, seed policy, search
 space, and analysis wiring.
 
 Do not recreate `Blueprint`, arm registries, phase schemas, or a parallel
-configuration hierarchy. Compose fresh callables in the recipe. For legacy
-RLlib runs, build fresh `AlgorithmConfig` objects directly.
+configuration hierarchy. Compose fresh callables in the recipe.
 
 The default runtime seed is `42`. Runtime seed, smoke, resume, and hardware
 controls may come from the CLI and must be recorded. Avoid arbitrary CLI
@@ -53,8 +52,6 @@ Use this order:
    reuse demonstrates a stable abstraction.
 
 Prefer ordinary Python, validated component configs and pure functions.
-For legacy recipes use `nn.Module` composition, callbacks and documented
-RLlib extension points. Use mixins only for cooperative framework hooks.
 
 ## JAX runtime
 
@@ -73,10 +70,10 @@ Choose the nearest contract before extending the library:
 
 ### Implementation
 
-- Default to JAX for new recipes and library development. Use `--runtime jax`
-  to preflight CPU or CUDA before recipe import even in mixed environments.
-  Keep Ray and Torch out of JAX import paths. With both installed, omitting
-  the flag preserves legacy startup. Run `uv sync --locked` to remove extras.
+- Use the JAX CLI. It preflights CPU or CUDA before importing the recipe.
+  Keep new training code in the JAX stack. Reproduce Ray, RLlib and Tune
+  work with the recorded revisions or matching `legacy-rllib` tags in
+  separate sibling checkouts. See [revision selection](docs/multi_repo.md#choosing-a-harness-revision).
 - Use explicit keys and array state. Batch environments and compile the
   rollout and update together. Keep host IO and metric conversion outside
   the compiled computation.
@@ -86,16 +83,13 @@ Choose the nearest contract before extending the library:
 
 ## Runtime and artifacts
 
-- Use Ray/RLlib/Tune lifecycle tools only for legacy recipes (`legacy` extra).
 - Research gates and phase ordering are never harness requirements.
 - Compact findings live in the experiment repo under `results/`.
-- Put checkpoints, `.pt` files, Tune trial trees, raw rollouts, and large logs
+- Put checkpoints, model snapshots, raw rollouts, and large logs
   under ignored `artifacts/` in the experiment repo.
 - Ephemeral GPU machines upload ignored artifact trees to Backblaze B2 before
   teardown when `B2_*` credentials are configured. They must also produce
   required compact results before teardown.
-- For legacy runs use public RLlib checkpoint APIs and avoid private component
-  attributes.
 - Run manifests record both Git commits and the installed library version.
   For reproduction, use the recorded revisions and the experiment lockfile.
   See `docs/multi_repo.md` for release tags.
@@ -120,8 +114,7 @@ storage unless the experiment explicitly requires exact training-time data.
 - Keep forward, loss, and other hot-path operations on-device. Do not add
   `.cpu()`, `.numpy()`, or scalar synchronization to training paths.
 - Generic tests use inline fixtures rather than named experiments.
-- Put suites that require RLlib in `tests/legacy/`. Keep shared behavior
-  in the base suite so a clean JAX install exercises it too.
+- Keep the base suite runnable in an isolated JAX installation.
 - Environment tests cover environment/domain behavior.
 - Experiment smoke tests live in the researcher's experiment repo.
 - Extend the existing suite for a specific uncovered failure. Start a new test
@@ -159,9 +152,6 @@ Notes below are only the non-obvious gotchas for this environment.
 - This is a batch CLI harness, not a service: there is no web server, DB, or
   daemon to start. "Running the app" means invoking a leaf experiment via
   `rl-harness` from an experiment repo that depends on this library.
-- For RLlib/Tune recipes, Ray is started in-process by the harness and shut
-  down at the end; no external Ray cluster is needed and CPU is fine for
-  `--smoke`.
 - Local smoke runs write under the experiment leaf's ignored
   `.smoke/<run-id>/{results,artifacts}/`.
 
@@ -175,10 +165,6 @@ uv run --locked pytest -q -m "not slow"
 
 # Check base-install collection and execution when changing runtime dependencies.
 uv run --isolated --locked --no-dev --with pytest pytest -q -m "not slow"
-
-# Legacy tests can import Ray before the CLI sets this flag. Keep Tune
-# workers on the driver's locked interpreter, including the legacy extra.
-RAY_ENABLE_UV_RUN_RUNTIME_ENV=0 uv run --locked --extra legacy pytest -q -m "not slow"
 ```
 
 If you also changed a personal experiment recipe, smoke it from that repo:

@@ -46,20 +46,24 @@ both repositories. The editable dependency loads the sibling checkout, so
 commits, dirty flags and the installed library version. Commit local changes
 before recording a run you intend to reproduce.
 
-From a clean experiment checkout at the matching revision, select a release
-or the exact `git.library.commit` from the run manifest. For example, the
-RLlib and Tune baseline is `v0.1.0`:
+Use a separate pair of sibling checkouts for historical studies. Select
+the exact recorded revisions when available. The last combined JAX and
+RLlib stack is tagged `legacy-rllib` in the library, starter and research
+repos. From a clean research checkout with the historical dependency group:
 
 ```bash
-git -C ../rl-harness fetch origin --tags
-git -C ../rl-harness switch --detach v0.1.0
-uv sync --locked
+git fetch origin tag legacy-rllib
+git -C ../rl-harness fetch origin tag legacy-rllib
+git switch --detach legacy-rllib
+git -C ../rl-harness switch --detach legacy-rllib
+uv sync --locked --group legacy
+uv run --locked --group legacy rl-harness MODULE --runtime legacy --smoke --hardware cpu --no-upload-artifacts
 ```
 
-For a remote launch, resolve the tag to a commit with
-`git -C ../rl-harness rev-parse 'v0.1.0^{commit}'` and pass that SHA to
-`--library-commit`. To resume development, switch both checkouts back to
-their development branches and sync again.
+Replace `MODULE` with a historical recipe. For other checkouts follow
+the installation instructions at the selected experiment revision. For
+remote reproduction use its launcher and pass the library commit from
+`git -C ../rl-harness rev-parse 'legacy-rllib^{commit}'` to `--library-commit`.
 
 ## Releases
 

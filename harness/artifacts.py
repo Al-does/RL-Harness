@@ -90,7 +90,7 @@ def _library_package_info() -> dict[str, Any]:
 def _framework_versions() -> dict[str, str | None]:
     versions: dict[str, str | None] = {"python": platform.python_version()}
     for distribution in (
-        "jax", "jaxlib", "optax", "ray", "torch", "gymnasium", "numpy", "rl-harness"
+        "jax", "jaxlib", "optax", "gymnasium", "numpy", "rl-harness"
     ):
         try:
             versions[distribution] = metadata.version(distribution)
@@ -99,7 +99,9 @@ def _framework_versions() -> dict[str, str | None]:
     return versions
 
 
-def _hardware_summary(context: RunContext, *, runtime: str | None) -> dict[str, Any]:
+def _hardware_summary(context: RunContext) -> dict[str, Any]:
+    import jax
+
     summary: dict[str, Any] = {
         "platform": platform.platform(),
         "machine": platform.machine(),
@@ -111,26 +113,12 @@ def _hardware_summary(context: RunContext, *, runtime: str | None) -> dict[str, 
             if is_dataclass(context.hardware)
             else str(context.hardware)
         )
-    if runtime == "jax":
-        import jax
-
-        device = jax.config.jax_default_device or jax.local_devices()[0]
-        summary["jax_backend"] = device.platform
-        summary["jax_device"] = device.device_kind
-        summary["jax_device_id"] = device.id
-        summary["jax_enable_x64"] = jax.config.jax_enable_x64
-        summary["jax_default_matmul_precision"] = jax.config.jax_default_matmul_precision
-        return summary
-    try:
-        import torch
-
-        summary["cuda_available"] = torch.cuda.is_available()
-        summary["mps_available"] = torch.backends.mps.is_available()
-        if torch.cuda.is_available():
-            summary["cuda_device_count"] = torch.cuda.device_count()
-            summary["cuda_device_name"] = torch.cuda.get_device_name(0)
-    except (ImportError, RuntimeError):
-        pass
+    device = jax.config.jax_default_device or jax.local_devices()[0]
+    summary["jax_backend"] = device.platform
+    summary["jax_device"] = device.device_kind
+    summary["jax_device_id"] = device.id
+    summary["jax_enable_x64"] = jax.config.jax_enable_x64
+    summary["jax_default_matmul_precision"] = jax.config.jax_default_matmul_precision
     return summary
 
 
@@ -189,10 +177,6 @@ class RunArtifacts:
     @property
     def checkpoints_dir(self) -> Path:
         return self.artifacts_dir / "checkpoints"
-
-    @property
-    def tune_dir(self) -> Path:
-        return self.artifacts_dir / "tune"
 
     def prepare(self) -> None:
         if self.results_dir == self.artifacts_dir:
@@ -321,9 +305,7 @@ def start_run_manifest(
             "artifacts_dir": context.artifacts_dir,
             "overrides": dict(runtime_overrides or {}),
         },
-        "hardware": _hardware_summary(
-            context, runtime=(runtime_overrides or {}).get("runtime")
-        ),
+        "hardware": _hardware_summary(context),
         "error": None,
     }
     _write_json(artifacts.manifest_path, manifest)

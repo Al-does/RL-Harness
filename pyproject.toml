@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rl-harness"
-version = "0.2.0"
+version = "0.3.0"
 description = "Composable JAX reinforcement learning experiments and reusable environments"
 readme = "README.md"
 license = "Apache-2.0"
@@ -29,10 +29,6 @@ visualization = [
 jax = []
 jax-cuda = [
     "jax[cuda13]>=0.11.1,<0.12",
-]
-legacy = [
-    "ray[rllib]==2.56.0",
-    "torch>=2.9,<3",
 ]
 
 [project.scripts]

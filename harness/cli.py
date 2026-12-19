@@ -4,17 +4,11 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import importlib.util
-import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-
-# Ray inspects this at import time, so set it before loading an experiment that
-# imports RLlib. Workers should use the already-synchronized project runtime.
-os.environ.setdefault("RAY_ENABLE_UV_RUN_RUNTIME_ENV", "0")
 
 from harness.artifacts import (
     finish_run_manifest,
@@ -164,12 +158,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
         "--runtime",
-        choices=("jax", "legacy"),
-        help=(
-            "device preflight before recipe import (default: jax, or legacy "
-            "when Ray and Torch are both installed). Historical RLlib/Tune "
-            "recipes require rl-harness[legacy]."
-        ),
+        choices=("jax",),
+        default="jax",
+        help="preflight JAX on the selected device before recipe import",
     )
     parser.add_argument(
         "--smoke",
@@ -210,15 +201,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _default_runtime() -> str:
-    # Ray's scratch directory can appear as a namespace package on sys.path.
-    for name in ("ray", "torch"):
-        spec = importlib.util.find_spec(name)
-        if spec is None or spec.origin is None:
-            return "jax"
-    return "legacy"
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -226,30 +208,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--publish-smoke requires --smoke")
     if args.publish_smoke and args.upload_artifacts is False:
         parser.error("--publish-smoke cannot be combined with --no-upload-artifacts")
-    args.runtime = args.runtime or _default_runtime()
-    try:
-        return _launch(args)
-    except ModuleNotFoundError as error:
-        if error.name in {"ray", "ray.rllib", "ray.tune", "torch"}:
-            error.add_note(
-                "Historical recipes require rl-harness[legacy]. If your project "
-                "defines a legacy group, use uv run --group legacy rl-harness "
-                "... --runtime legacy."
-            )
-        raise
 
+    import jax
 
-def _launch(args: argparse.Namespace) -> int:
-    if args.runtime == "jax":
-        import jax
-
-        device = preflight_jax(args.hardware_profile)
-        profile = args.hardware_profile
-        if profile == "auto":
-            profile = "cuda4090" if device.platform == "gpu" else "cpu"
-        with jax.default_device(device):
-            return _run(args, profile)
-    return _run(args, args.hardware_profile)
+    device = preflight_jax(args.hardware_profile)
+    profile = args.hardware_profile
+    if profile == "auto":
+        profile = "cuda4090" if device.platform == "gpu" else "cpu"
+    with jax.default_device(device):
+        return _run(args, profile)
 
 
 def _run(args: argparse.Namespace, profile: str) -> int:

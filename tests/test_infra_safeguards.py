@@ -1,14 +1,11 @@
 import json
 import os
 import multiprocessing
-import shlex
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
 import pytest
 
@@ -35,7 +32,6 @@ from devops.vast.self_destruct import (
     required_durability_completed,
 )
 from devops.vast.vast_client import VastClient, VastClientError
-from harness.hardware import available_cpus, ensure_ray_initialized
 
 
 def _offer(**overrides):
@@ -266,7 +262,6 @@ def test_bootstrap_environment_carries_runtime_safeguards():
 
     assert env["VAST_UV_SYNC_TIMEOUT_S"] == "900"
     assert env["VAST_UV_SYNC_STALL_S"] == "480"
-    assert env["RAY_ENABLE_UV_RUN_RUNTIME_ENV"] == "0"
     assert env["VAST_EXPERIMENT_REPO_URL"] == cfg.EXPERIMENT_REPO_URL
     assert env["VAST_LIBRARY_REPO_URL"] == cfg.LIBRARY_REPO_URL
     assert env["VAST_LIBRARY_GIT_REF"] == cfg.LIBRARY_DEFAULT_REF
@@ -806,44 +801,6 @@ def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
     machines, ips = active_exclusions(cfg)
     assert 10 in machines
     assert "10.0.0.1" in ips
-
-
-def test_available_cpus_uses_smallest_host_affinity_and_cgroup_limit():
-    values = {
-        "/sys/fs/cgroup/cpu.max": "1150000 100000",
-    }
-
-    def fake_read_text(path: Path, *args, **kwargs):
-        try:
-            return values[str(path)]
-        except KeyError as exc:
-            raise FileNotFoundError(path) from exc
-
-    with (
-        patch("harness.hardware.os.cpu_count", return_value=128),
-        patch(
-            "harness.hardware.os.sched_getaffinity",
-            return_value=set(range(64)),
-            create=True,
-        ),
-        patch.object(Path, "read_text", autospec=True, side_effect=fake_read_text),
-    ):
-        assert available_cpus() == pytest.approx(11.5)
-
-
-def test_ray_cpu_pool_is_capped_to_container_quota():
-    fake_ray = SimpleNamespace(is_initialized=Mock(return_value=False), init=Mock())
-
-    with (
-        patch.dict("sys.modules", {"ray": fake_ray}),
-        patch("harness.hardware.available_cpus", return_value=11.5),
-    ):
-        ensure_ray_initialized()
-
-    fake_ray.init.assert_called_once_with(
-        num_cpus=11,
-        runtime_env={"py_executable": shlex.quote(sys.executable)},
-    )
 
 
 @pytest.mark.parametrize("remote_exists", [False, True])
