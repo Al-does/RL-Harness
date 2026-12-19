@@ -84,6 +84,23 @@ For the GRU these are post-LayerNorm activations [batch, time, hidden_size].
 Start each history at reset and change episode IDs at boundaries. Online
 `model.step` returns the same features and updated batch-leading memory.
 
+## Discrete SAC
+
+Use `make_sac(env, actor, critic, config)` with synchronized complete episodes.
+Set `with_value=False` on shared models. Actor logits parameterize the policy
+and each independent critic predicts one scaled Q per action. The actor lives
+in `state.params`. Take a full runner checkpoint to resume with replay, both
+critics, targets, optimizers, temperature and PRNG state.
+
+`SACConfig` counts replay capacity and minibatches in episodes. Each update
+collects `num_envs` episodes, then runs `gradient_steps` updates on `batch_size`
+episodes sampled with replacement. Set `target_entropy` in nats to learn
+alpha from a positive initial value. Omit it for fixed alpha, including zero.
+Keep the sampling distribution's temperature separate from this coefficient.
+If replay memory dominates, pass paired pure `pack_replay` and `unpack_replay`
+functions that round-trip the episode-leading `SACBatch`. Keep the pre-reset
+final observation and bootstrap mask when bootstrapping time limits.
+
 ## Legacy RLlib layout
 
 ```
