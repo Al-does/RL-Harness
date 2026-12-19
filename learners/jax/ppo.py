@@ -261,6 +261,8 @@ def make_ppo(
         metrics["loss"] = total
         return total, metrics
 
+    # Reuse the validation trace when the runner stages its update scan.
+    @jax.jit(inline=True)
     def update(state: PPOState, _=None):
         key, collect_key, shuffle_key = jax.random.split(state.key, 3)
         if streaming:

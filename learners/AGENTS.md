@@ -15,12 +15,14 @@ model = MLPActorCritic(obs_dim=8, num_actions=3)
 config = PPOConfig(num_envs=32, num_steps=16, num_minibatches=4)
 ppo = make_ppo(env, model, config)
 state = ppo.init(jax.random.key(42))
-state, metrics = jax.jit(ppo.update)(state)
+state, metrics = ppo.update(state)
 ```
 
-Pass `ppo.update` directly to `jax.lax.scan` for chunks. Counts are per
-update. Accumulate lifetime totals in the host runner. Divide accumulated
-`episode_return_sum` by `episodes` for a pooled mean. With no completions,
+The update uses `jax.jit`. Pass `ppo.update` directly to `jax.lax.scan`
+for chunks. See [JAX performance](jax/AGENTS.md) for timing and cache setup.
+
+Each update reports its own counts. The host runner accumulates totals.
+Divide `episode_return_sum` by `episodes` for a pooled mean. With no completions,
 the per-update mean is zero. `state.params` holds the inference parameters.
 Save the entire state for continuation.
 

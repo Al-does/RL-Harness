@@ -13,9 +13,9 @@ import jax
 import jax.numpy as jnp
 
 from harness.artifacts import RunArtifacts, update_run_manifest
+from harness.checkpoint_uploads import queue_jax_checkpoint
 from harness.context import RunContext
 from harness.jax_checkpoints import restore_checkpoint, save_checkpoint
-from harness.runners import queue_jax_checkpoint
 from harness.seeding import seed_sequence_to_int
 
 

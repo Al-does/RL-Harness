@@ -86,6 +86,11 @@ The CLI handles configured artifact uploads at run end. Pass
 `harness.storage.b2.download_jax_checkpoint` to recover an interrupted run.
 See [artifact storage](../docs/artifact_storage.md#recovering-an-interrupted-jax-run).
 
+Keep the upload worker and its pending futures in `harness.checkpoint_uploads`.
+JAX, Tune and direct Algorithm runs use that same queue. Drain it before the
+final artifact pass. Keep the JAX CLI and storage paths importable without
+`harness.runners`, Ray or Torch.
+
 Verify with `JAX_PLATFORMS=cpu uv run --locked pytest -q tests/test_jax_runner.py`.
 
 ## Legacy Ray lifecycle
