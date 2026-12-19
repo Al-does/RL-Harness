@@ -10,6 +10,7 @@ import shlex
 import sys
 import time
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -106,16 +107,37 @@ def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
     from devops.runpod.pods import provision as pods_provision
 
     print("  FALLBACK: launching equivalent Pods job after Serverless failure")
+    # The Serverless image starts a queue worker. Pods need their own entrypoint.
+    pod_cfg = replace(
+        pods_provision.CONFIG,
+        EXPERIMENT_REPO_URL=cfg.EXPERIMENT_REPO_URL,
+        EXPERIMENT_REPO_SLUG=cfg.EXPERIMENT_REPO_URL.removeprefix(
+            "https://github.com/"
+        ).removesuffix(".git"),
+        LIBRARY_REPO_URL=cfg.LIBRARY_REPO_URL,
+    )
+    command = parse_run_command(args.run, args.run_name)
+    runtime = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    runtime.add_argument("--runtime")
+    options, _ = runtime.parse_known_args(command[2:])
+    if options.runtime == "jax":
+        # The pinned Pod base has Ray and Torch. Resolve the experiment's
+        # locked CUDA group separately and include B2 for starter checkouts.
+        command = [
+            "/root/.local/bin/uv", "run", "--locked", "--no-default-groups",
+            "--group", "jax-cuda", "--with", f"boto3=={pod_cfg.BOTO3_VERSION}",
+            *command,
+        ]
     pods_argv = [
         "up",
         "--commit",
         args.experiment_ref,
         "--library-commit",
         args.library_ref,
-        "--image",
-        args.image or cfg.IMAGE or "",
+        "--max-price",
+        str(args.max_price),
         "--run",
-        args.run,
+        shlex.join(command),
         "--run-name",
         args.run_name,
         "--max-age",
@@ -127,7 +149,8 @@ def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
         pods_argv.append("--self-destruct")
     if args.results_branch:
         pods_argv.extend(["--results-branch", args.results_branch])
-    return pods_provision.main(pods_argv)
+    pod_args = pods_provision.build_parser().parse_args(pods_argv)
+    return pods_provision.cmd_up(pod_args, pod_cfg)
 
 
 def parse_run_command(run_cmd: str, run_name: str) -> list[str]:
