@@ -165,7 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--runtime",
         choices=("jax", "legacy"),
-        help="device preflight (defaults to JAX unless Ray is installed)",
+        help=(
+            "device preflight before recipe import (default: jax, or legacy "
+            "when Ray and Torch are both installed). Historical RLlib/Tune "
+            "recipes require rl-harness[legacy]."
+        ),
     )
     parser.add_argument(
         "--smoke",
@@ -206,6 +210,15 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _default_runtime() -> str:
+    # Ray's scratch directory can appear as a namespace package on sys.path.
+    for name in ("ray", "torch"):
+        spec = importlib.util.find_spec(name)
+        if spec is None or spec.origin is None:
+            return "jax"
+    return "legacy"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -213,10 +226,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--publish-smoke requires --smoke")
     if args.publish_smoke and args.upload_artifacts is False:
         parser.error("--publish-smoke cannot be combined with --no-upload-artifacts")
-    if args.runtime is None:
-        # Ray's scratch directory can appear as a namespace package on sys.path.
-        ray = importlib.util.find_spec("ray")
-        args.runtime = "legacy" if ray is not None and ray.origin else "jax"
+    args.runtime = args.runtime or _default_runtime()
+    try:
+        return _launch(args)
+    except ModuleNotFoundError as error:
+        if error.name in {"ray", "ray.rllib", "ray.tune", "torch"}:
+            error.add_note(
+                "Historical recipes require rl-harness[legacy]. If your project "
+                "defines a legacy group, use uv run --group legacy rl-harness "
+                "... --runtime legacy."
+            )
+        raise
+
+
+def _launch(args: argparse.Namespace) -> int:
     if args.runtime == "jax":
         import jax
 

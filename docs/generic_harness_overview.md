@@ -20,10 +20,9 @@ generic packages never know about named experiments.
 
 Prefer small pieces that combine cleanly:
 
-- pure PyTorch components for encoders and heads;
-- thin RLlib model and Learner integrations;
-- cooperative mixins for orthogonal model outputs or auxiliary objectives;
-- pure tensor functions for reusable loss math;
+- pure JAX functions for simulation, models, losses and updates;
+- explicit array state, PRNG keys and Optax optimizer state;
+- compiled rollout and update chunks with host-side IO;
 - wrappers, callbacks, and small adapters for task-specific behavior;
 - ordinary configuration for choices already supported by a component.
 
@@ -38,13 +37,13 @@ functions and contained modules when inheritance provides no clear benefit.
 
 ## Generic packages
 
-- `learners/` contains reusable neural components, RLModules, and Learner
-  integrations. Model dimensions and behavior are selected through validated
+- `learners/` contains reusable models, collectors and learner updates,
+  including legacy RLlib integrations. Model dimensions and behavior use validated
   configuration rather than experiment-specific subclasses.
 - `losses/` contains reusable objective math and composable Learner
   extensions. Domain-specific target extraction remains outside generic loss
   primitives.
-- `envs/` contains reusable Gymnasium environments and their domain logic.
+- `envs/` contains reusable JAX simulators, Gymnasium adapters and domain logic.
   Environment behavior is selected through `env_config`. Finite discrete HMM
   simulation lives in one generic environment, while domain tasks own action
   and reward semantics as described in `docs/env_architecture.md`.
@@ -54,9 +53,9 @@ functions and contained modules when inheritance provides no clear benefit.
 - `harness/` contains runtime context, artifact handling, hardware setup, and
   thin execution helpers. It does not contain scientific choices.
 
-Use Ray, RLlib, and Tune facilities where they fit naturally. Extend or
-subclass their documented interfaces when configuration and composition are
-insufficient, rather than rebuilding framework behavior by default.
+Start new work with the [JAX lifecycle](../harness/AGENTS.md#jax-lifecycle).
+For historical PyTorch and RLlib recipes, install the [legacy dependencies](../README.md#legacy-rllib-recipes)
+and use documented framework extension points.
 
 ## Experiments as complete recipes
 

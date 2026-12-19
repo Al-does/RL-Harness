@@ -58,9 +58,10 @@ RLlib extension points. Use mixins only for cooperative framework hooks.
 
 ## JAX runtime
 
-- Use `--runtime jax` in mixed environments. The CLI preflights the selected
-  CPU or CUDA device before importing a recipe. Test the base install with
-  `uv run --no-dev` and keep Ray and Torch out of JAX import paths.
+- Default to JAX for new recipes and library development. Use `--runtime jax`
+  to preflight CPU or CUDA before recipe import even in mixed environments.
+  Keep Ray and Torch out of JAX import paths. With both installed, omitting
+  the flag preserves legacy startup. Run `uv sync --locked` to remove extras.
 - Use explicit keys and array state. Batch environments and compile the
   rollout and update together. Keep host IO and metric conversion outside
   the compiled computation.
@@ -127,12 +128,12 @@ Setup, standard commands, and architecture are documented in `README.md`.
 Notes below are only the non-obvious gotchas for this environment.
 
 - Dependencies are managed by `uv` (see `README.md`). The startup update
-  script runs `uv sync --group dev` (also configured in
+  script runs `uv sync --locked` (also configured in
   `.cursor/environment.json`). Run everything through `uv run ...` or activate
   `.venv` first; `uv` provisions the locked interpreter and dependencies into
   `.venv`. Flash workers use the supported Python 3.12 managed runtime.
 - No linter is configured. `pytest` is the automated gate. The fast suite
-  (`uv run pytest -q -m "not slow"`) is the library gate. Named experiment
+  (`uv run --locked pytest -q -m "not slow"`) is the library gate. Named experiment
   recipes and their tests live in personal experiment repos.
 - This is a batch CLI harness, not a service: there is no web server, DB, or
   daemon to start. "Running the app" means invoking a leaf experiment via
@@ -149,19 +150,22 @@ Run these before opening a PR to this library:
 
 ```bash
 # Fast unit, architecture, and integration tests.
-uv run pytest -q -m "not slow"
+uv run --locked pytest -q -m "not slow"
 
 # Check base-install collection and execution when changing runtime dependencies.
 uv run --isolated --locked --no-dev --with pytest pytest -q -m "not slow"
+
+# For changes touching legacy behavior, include the RLlib/Torch suites.
+uv run --locked --extra legacy pytest -q -m "not slow"
 ```
 
 If you also changed a personal experiment recipe, smoke it from that repo:
 
 ```bash
 cd ../rl-experiments
-uv run rl-harness \
+uv run --locked rl-harness \
   experiments.example_study.smoke.experiment \
-  --runtime jax --smoke --hardware cpu
+  --runtime jax --smoke --hardware cpu --no-upload-artifacts
 ```
 
 ### Environment variables and secrets

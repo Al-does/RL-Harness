@@ -675,6 +675,35 @@ def test_jax_cuda_profile_queries_cuda_when_cpu_is_default(monkeypatch):
         preflight_jax("cuda4090")
 
 
+@pytest.mark.parametrize(
+    "installed, expected",
+    [
+        ({}, "jax"),
+        ({"ray": "ray.py"}, "jax"),
+        ({"ray": None, "torch": "torch.py"}, "jax"),
+        ({"ray": "ray.py", "torch": "torch.py"}, "legacy"),
+    ],
+)
+def test_cli_default_requires_both_legacy_packages(monkeypatch, installed, expected):
+    from harness import cli
+
+    specs = {name: SimpleNamespace(origin=origin) for name, origin in installed.items()}
+    monkeypatch.setattr(cli.importlib.util, "find_spec", specs.get)
+    monkeypatch.setattr(cli, "_launch", lambda args: args.runtime)
+    assert cli.main(["sample.experiment"]) == expected
+
+
+def test_cli_explains_missing_legacy_dependencies(monkeypatch):
+    from harness import cli
+
+    def missing_ray(module_name):
+        raise ModuleNotFoundError(name="ray")
+
+    monkeypatch.setattr(cli, "load_experiment", missing_ray)
+    with pytest.raises(ModuleNotFoundError, match=r"rl-harness\[legacy\]"):
+        cli.main(["sample.experiment", "--runtime", "legacy"])
+
+
 def test_jax_cli_selects_device_before_loading_recipe_without_legacy_imports(tmp_path):
     package = tmp_path / "sample_study"
     package.mkdir()

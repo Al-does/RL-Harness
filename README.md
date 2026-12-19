@@ -26,24 +26,32 @@ run `./scripts/bootstrap_local.sh` (clones this library beside it). See
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
 
 ```bash
-uv sync --group dev
-source .venv/bin/activate
+uv sync --locked
+uv run --locked pytest -q -m "not slow"
 ```
 
-The base install includes JAX and Optax. Use `uv sync --no-dev` for a
-CPU-only JAX checkout or add `--extra jax-cuda` on a CUDA 13 host. Library
-development also installs the legacy stack to exercise existing integrations.
-Experiment repos that still run RLlib recipes should depend on
-`rl-harness[legacy]` (or `rl-harness[legacy,storage]`) and regenerate their lock.
+Development uses JAX, Optax and pytest. Use `uv sync --locked --no-dev` to
+omit pytest or add `--extra jax-cuda` on a CUDA 13 host. The optional
+`legacy` extra installs Ray, RLlib, Tune and Torch for historical recipes
+and their integration tests.
+
+```bash
+uv run --locked --extra legacy pytest -q -m "not slow"
+uv sync --locked  # return to a JAX-only environment
+```
+
+Plain `uv run` can retain packages from a previous install. Use an exact
+sync when switching environments, or `uv run --isolated --locked` for a
+clean invocation.
 
 ## Run an experiment
 
 From your personal experiment repo (after `uv sync` there):
 
 ```bash
-uv run rl-harness \
+uv run --locked rl-harness \
   experiments.example_study.smoke.experiment \
-  --runtime jax --smoke --hardware cpu
+  --runtime jax --smoke --hardware cpu --no-upload-artifacts
 ```
 
 The CLI imports a dotted module path; the experiment package must be installed
@@ -51,8 +59,9 @@ in that environment (the personal repo packages `experiments*`).
 
 Use `--runtime jax` in a mixed installation to preflight the requested
 device before importing the recipe. A JAX-only installation does this by
-default. For compatibility the CLI uses the legacy startup path when Ray
-is installed and no runtime was selected. The recipe owns the training code.
+default. For compatibility the CLI uses the legacy startup path when both
+Ray and Torch are installed and no runtime was selected. The recipe owns
+the training code.
 
 Runtime-only options include `--seed`, `--smoke`, `--resume-from`,
 `--hardware-profile`, and output-directory overrides. Scientific
@@ -90,7 +99,12 @@ episodes. See the [model contract](learners/AGENTS.md) and
 
 ## Legacy RLlib recipes
 
-The following examples use the `legacy` extra.
+Experiment repos can expose `rl-harness[legacy]` as a dependency group
+(`legacy = ["rl-harness[legacy]"]` under `[dependency-groups]`). Update
+the experiment lock once when adding that group. From such a repo, run
+`uv run --locked --group legacy rl-harness MODULE --runtime legacy`.
+The runtime flag selects startup behavior. The group supplies the packages.
+For exact reproduction, use [the recorded pair of revisions and lock](docs/multi_repo.md#choosing-a-harness-revision).
 
 ### Phasic Policy Gradient
 
@@ -227,7 +241,7 @@ entry point. Detailed metric conventions remain in the
 ```bash
 git checkout -b alex/my-change
 # edit learners/, losses/, harness/, …
-uv run pytest -q -m "not slow"
+uv run --locked pytest -q -m "not slow"
 git push -u origin HEAD
 gh pr create
 ```

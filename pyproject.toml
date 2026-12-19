@@ -68,7 +68,6 @@ markers = ["slow: long-running tests"]
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
-    "rl-harness[legacy]",
 ]
 # Local Mac dev tooling for renting/bootstrapping vast.ai boxes. Kept out of the
 # training env (never installed on the boxes) — run via `uv run --group devops`.
