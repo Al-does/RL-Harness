@@ -109,8 +109,10 @@ Before concluding and waking `env-discovery-orchestrator`:
    uv run python -m devops.runpod.pods.provision destroy --id <POD_ID> --yes
    uv run python -m devops.runpod.pods.provision status
    ```
-   Confirm **zero active instances/Pods** remain from this session before
-   exiting (use `reap --yes` on RunPod if any managed Pod is orphaned).
+   Confirm **zero active instances/Pods from this session** remain before
+   exiting (always target your own IDs with `destroy --id`; never run
+   `destroy --all` or account-wide `reap --yes` when other sessions may share
+   the account).
 3. Write `<your-experiment-repo>/experiments/env_discovery/<slug>_<YYYY_MM>/gpu_screen/trainability_report.md`
    using `references/trainability_report_template.md`, assigning one verdict:
    - **`EASY`** — clean default recipe separates from Memoryless and approaches
