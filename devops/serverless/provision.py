@@ -127,6 +127,9 @@ def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
             "--group", "jax-cuda", "--with", f"boto3=={pod_cfg.BOTO3_VERSION}",
             *command,
         ]
+    # The Pod runner needs GitHub access for checkout and publication.
+    # Limit the training command to the same credentials as a queue worker.
+    command = ["env", "-u", "GH_TOKEN", "-u", "RUNPOD_API_KEY", *command]
     pods_argv = [
         "up",
         "--commit",

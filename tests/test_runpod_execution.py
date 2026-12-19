@@ -425,6 +425,8 @@ def test_serverless_cold_start_timeout_falls_back_to_pods(
         assert pod_args.disk == args.disk
         assert pod_args.forward_b2
         command = shlex.split(pod_args.run)
+        assert command[:5] == ["env", "-u", "GH_TOKEN", "-u", "RUNPOD_API_KEY"]
+        command = command[5:]
         if runtime:
             assert command[:6] == [
                 "/root/.local/bin/uv", "run", "--locked", "--no-default-groups",
