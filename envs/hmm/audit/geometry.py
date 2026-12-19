@@ -390,6 +390,7 @@ def analyze_steering(
 
     q_vals = np.full((n_beliefs, n_actions), -float("inf"), dtype=np.float64)
     active_vecs = np.zeros((n_beliefs, n_actions, n_states), dtype=np.float64)
+    best_actions = np.zeros(n_beliefs, dtype=np.int64)
 
     def _fill_q_for_indices(
         row_idx: np.ndarray,
@@ -397,6 +398,9 @@ def analyze_steering(
         step_actions: np.ndarray,
     ) -> None:
         sub_b = b_arr[row_idx]
+        # Match _rollout_alpha_policy tie-breaking (first maximizing alpha vector)
+        all_scores = sub_b @ step_alphas.T  # (n_sub, K)
+        best_actions[row_idx] = step_actions[np.argmax(all_scores, axis=1)]
         for a in range(n_actions):
             mask = step_actions == a
             if not np.any(mask):
@@ -423,7 +427,6 @@ def analyze_steering(
 
     margins = np.zeros(n_beliefs, dtype=np.float64)
     min_flip_norms = np.full(n_beliefs, float("inf"), dtype=np.float64)
-    best_actions = np.argmax(q_vals, axis=1)
 
     if n_actions > 1:
         for i in range(n_beliefs):
