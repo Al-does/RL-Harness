@@ -45,9 +45,8 @@ debugging session is required.
   Continue monitoring logs/progress through verified durable success or a
   diagnosed terminal failure. If interrupted, recover with `status` before
   ending the task.
-- Cancellation can prevent finalizers from running. Long experiments must
-  upload periodic checkpoints from experiment code; the harness final upload
-  only protects normal completion.
+- Cancellation can prevent finalizers from running. Schedule periodic
+  checkpoints in the recipe. JAX queues each completed checkpoint for upload.
 - Treat Git `results` publication as best-effort. Workload success is training
   plus verified B2 durability (`canonical_manifest_key`). Publication failure
   is a warning with a recoverable bundle.
@@ -68,7 +67,9 @@ Required Cursor Runtime Secrets or process environment:
 `B2_PREFIX` is optional.
 
 The GHCR worker package must be public because registry credentials are not
-stored in RunPod. The current published image is:
+stored in RunPod. For `--runtime jax`, follow the locked CUDA build in
+`devops/serverless/README.md` and supply the published JAX image by digest.
+Use the following published image only for legacy jobs:
 
 ```text
 ghcr.io/al-does/rl-harness-runpod-serverless@sha256:6497d446f14046c581e188fbb60bea4253684b6d5a72655e9a8265967bdcfcab
@@ -82,10 +83,13 @@ token in RunPod.
 
 ## Launch workflow
 
-Run from this harness checkout:
+Run from this harness checkout with the experiment fork alongside it. For
+JAX include `--runtime jax --hardware cuda4090` in the inner command and
+use the corresponding JAX worker digest. The example below is for legacy:
 
 ```bash
 uv run python -m devops.serverless.provision up \
+  --experiment-repo ../rl-experiments \
   --experiment-ref EXPERIMENT_SHA \
   --library-ref HARNESS_SHA \
   --image ghcr.io/al-does/rl-harness-runpod-serverless@sha256:DIGEST \
@@ -146,7 +150,8 @@ For a validation run, record:
 1. Exact experiment SHA, harness SHA, and image digest.
 2. Preflight resource contract and endpoint capacity.
 3. Endpoint policy and CUDA 13 placement.
-4. Actual GPU and exact Ray, Torch, and Gymnasium versions.
+4. Actual GPU, CUDA version and framework versions. For JAX record the
+   experiment lock SHA-256, JAX, jaxlib, CUDA plugin and Optax versions.
 5. Positive training iteration and created checkpoints.
 6. `canonical_manifest_key` plus hash-verified retrieval of artifacts **and**
    compact JSON/plots.

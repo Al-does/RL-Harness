@@ -10,11 +10,12 @@ from types import SimpleNamespace
 import pytest
 
 import devops.serverless.handler as handler_module
+from devops.serverless import jax_preflight
 from devops.serverless.client import (
     ServerlessClient,
     ServerlessClientError,
 )
-from devops.serverless.config import ServerlessConfig
+from devops.serverless.config import LEGACY_IMAGE_DIGEST, ServerlessConfig
 from devops.serverless.provision import (
     build_create_request,
     build_endpoint_env,
@@ -458,6 +459,8 @@ def test_endpoint_policy_and_job_timeouts_are_explicit(tmp_path):
         "lowPriority": False,
     }
     assert job["input"]["image_digest"] == "sha256:" + "c" * 64
+    assert "runtime" not in job["input"]
+    assert validate_input(job)["ray_version"] == cfg.RAY_VERSION
     assert not any("token" in key.lower() for key in job["input"])
     with pytest.raises(ValueError, match="<= 7 days"):
         build_job_request(
@@ -665,6 +668,41 @@ def test_dry_run_has_no_api_mutation_or_state(tmp_path, monkeypatch, capsys):
     assert "preflight passed; no endpoint or job created" in output
     assert "resources:" in output
     assert not cfg.STATE_PATH.exists()
+
+
+def test_jax_dry_run_resolves_fork_and_rejects_incompatible_workers(monkeypatch, capsys):
+    monkeypatch.setenv("RUNPOD_API_KEY", "api-secret")
+    monkeypatch.setenv("GH_TOKEN", "github-secret")
+    cfg = ServerlessConfig()
+    args = _up_args("--dry-run", "--experiment-repo-url", "git@github.com:owner/fork.git")
+    args.run = args.run.replace("--hardware cuda4090", "--runtime=jax")
+    assert cmd_up(args, cfg) == 0
+    output = capsys.readouterr().out
+    assert "https://github.com/owner/fork.git" in output
+    assert "profile=cuda4090 " in output and "total_gpus=1 runners=0 " in output
+    args.run = args.run.replace("--runtime=jax", "--runt jax")
+    args.image = f"ghcr.io/example/worker@{LEGACY_IMAGE_DIGEST}"
+    assert cmd_up(args, cfg) == 2
+    assert "JAX worker image" in capsys.readouterr().out
+    args.image = IMAGE
+    command = args.run
+    for flag in ("--hardware cpu", "--hardware-p cpu", "--hardware-p=cpu"):
+        args.run = f"{command} {flag}"
+        assert cmd_up(args, cfg) == 2
+        assert "requires --hardware cuda4090" in capsys.readouterr().out
+    args.run = f"{command} --no-upload-a"
+    assert cmd_up(args, cfg) == 2
+    assert "requires --upload-artifacts" in capsys.readouterr().out
+    args.run = f"{command} --results-dir custom"
+    assert cmd_up(args, cfg) == 0
+    args.self_destruct = True
+    for directory in ("custom", "experiments/../custom", "experiments/test/artifacts/run"):
+        args.run = f"{command} --results-dir={directory}"
+        assert cmd_up(args, cfg) == 2
+        assert "--self-destruct requires --results-dir" in capsys.readouterr().out
+    for directory in ("experiments", "experiments/test/results/custom"):
+        args.run = f"{command} --results-dir {directory}"
+        assert cmd_up(args, cfg) == 0
 
 
 def test_up_requires_b2_durability_contract_before_spend(
@@ -1375,16 +1413,13 @@ def test_handler_validates_actual_local_manifests_and_training_evidence(tmp_path
         validate_run_outputs(tmp_path, argv, RUN_NAME)
 
 
-def test_handler_requires_completed_jax_budget_and_uploaded_final_state(tmp_path):
+def _write_jax_evidence(tmp_path):
     results = _write_handler_evidence(tmp_path)
     (results / "training_curves.jsonl").unlink()
-    argv = [
-        "rl-harness", "experiments.test.experiment", "--smoke", "--publish-smoke",
-        "--upload-artifacts", "--run-id", RUN_NAME,
-    ]
     path = results / "run_manifest.json"
     manifest = json.loads(path.read_text())
     manifest.update(
+        hardware={"jax_backend": "gpu"},
         jax_runner={"env_steps_per_update": 16, "target_env_steps": 31},
         updates=2,
         env_steps=32,
@@ -1399,16 +1434,123 @@ def test_handler_requires_completed_jax_budget_and_uploaded_final_state(tmp_path
             "sha256": "f" * 64, "size_bytes": 12,
         })
     remote_path.write_text(json.dumps(remote))
+    return results
+
+
+def test_handler_requires_completed_jax_budget_and_uploaded_final_state(tmp_path):
+    results = _write_jax_evidence(tmp_path)
+    argv = [
+        "rl-harness", "experiments.test.experiment", "--runtime", "jax",
+        "--upload-artifacts", "--run-id", RUN_NAME,
+    ]
+    path = results / "run_manifest.json"
+    manifest = json.loads(path.read_text())
+    remote_path = results / "remote_artifacts.json"
+    remote = json.loads(remote_path.read_text())
     assert validate_run_outputs(tmp_path, argv, RUN_NAME)["training_iteration"] == 2
+    path.write_text(json.dumps(dict(manifest, hardware={"jax_backend": "cpu"})))
+    with pytest.raises(RuntimeError, match="GPU"):
+        validate_run_outputs(tmp_path, argv, RUN_NAME)
     for updates in (0, True, 1, 3):
         path.write_text(json.dumps(dict(manifest, updates=updates)))
         with pytest.raises(RuntimeError, match="JAX"):
             validate_run_outputs(tmp_path, argv, RUN_NAME)
     path.write_text(json.dumps(manifest))
+    remote["files"][-1]["key"] = "old/checkpoints/step_000000000032/state.bin"
+    remote_path.write_text(json.dumps(remote))
+    with pytest.raises(RuntimeError, match="state.bin"):
+        validate_run_outputs(tmp_path, argv, RUN_NAME)
     remote["files"].pop()
     remote_path.write_text(json.dumps(remote))
     with pytest.raises(RuntimeError, match="state.bin"):
         validate_run_outputs(tmp_path, argv, RUN_NAME)
+
+
+@pytest.mark.parametrize("custom_results", [False, True])
+def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
+    tmp_path, monkeypatch, custom_results
+):
+    args = _up_args()
+    if custom_results:
+        args.run += ' --results-dir "custom results"'
+    job = build_job_request(
+        _cfg(tmp_path), run_argv=parse_run_command(args.run + " --runtime jax", RUN_NAME),
+        run_name=RUN_NAME, experiment_ref=SHA_A, library_ref=SHA_B,
+        image_digest=IMAGE.split("@")[1], execution_timeout_ms=6000, ttl_ms=12000,
+        push_results=False, results_branch="results",
+    )
+    job["id"] = "job-1"
+    assert "ray_version" not in job["input"]
+    with pytest.raises(ValueError, match="worker image"):
+        validate_input(job)
+    monkeypatch.setattr(handler_module, "_JAX_IMAGE", True)
+    monkeypatch.setattr(handler_module, "EXPERIMENT_DIR", tmp_path)
+    monkeypatch.setenv("RUNPOD_ENDPOINT_ID", "ep-1")
+    monkeypatch.setenv("GH_TOKEN", "github-secret")
+    monkeypatch.setattr(handler_module, "clean_workspace", lambda: None)
+    monkeypatch.setattr(handler_module, "checkout", lambda url, ref, target: ref)
+    monkeypatch.setattr(handler_module, "progress", lambda *a: None)
+    monkeypatch.setattr(handler_module, "start_mlflow", lambda *a, **kw: "mlflow")
+    monkeypatch.setattr(handler_module, "finish_mlflow", lambda *a, **kw: None)
+    monkeypatch.setattr(handler_module, "upload_mlflow", lambda name: "mlflow")
+    uploaded = {}
+
+    def upload(path, bucket, key):
+        uploaded[key] = Path(path).read_bytes()
+
+    monkeypatch.setattr(handler_module, "_b2_client", lambda: SimpleNamespace(upload_file=upload))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "uv.lock").write_text("locked")
+    device = SimpleNamespace(platform="gpu", device_kind="test GPU")
+    monkeypatch.setattr(jax_preflight, "preflight_jax", lambda profile: device)
+    monkeypatch.setattr(
+        jax_preflight, "version",
+        lambda package: "13.0" if package == "nvidia-cuda-runtime" else "1.0",
+    )
+    calls = []
+
+    def probe(argv, *, cwd, env, text):
+        assert argv[0] == "/opt/jax/bin/python" and cwd == tmp_path
+        assert env["JAX_PLATFORMS"] == "cuda" and "GH_TOKEN" not in env
+        calls.append("preflight")
+        assert argv[2:] == job["input"]["run_argv"][1:]
+        return json.dumps(jax_preflight.probe(argv[2:]))
+
+    def run(argv, *, cwd, env, check=True):
+        assert cwd == tmp_path and "GH_TOKEN" not in env
+        if argv[0] == "uv":
+            assert argv[1:4] == ["sync", "--locked", "--offline"]
+            assert argv[-3:] == ["--no-default-groups", "--group", "jax-cuda"]
+            assert env["UV_PROJECT_ENVIRONMENT"] == "/opt/jax"
+            calls.append("sync")
+        else:
+            assert argv[:3] == ["/opt/jax/bin/python", "-m", "harness.cli"]
+            assert argv[3:] == job["input"]["run_argv"][1:]
+            assert env["JAX_PLATFORMS"] == "cuda"
+            calls.append("train")
+            results = _write_jax_evidence(tmp_path)
+            if custom_results:
+                results.rename(tmp_path / "custom results")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(handler_module.subprocess, "check_output", probe)
+    monkeypatch.setattr(handler_module, "run", run)
+    output = handler_module.handler(job)
+    assert calls == ["sync", "preflight", "train"]
+    entry = dict(job["input"], endpoint_id="ep-1", job_id="job-1")
+    assert terminal_output_proves_success(output, entry)
+    assert not terminal_output_proves_success(_successful_output(), entry)
+    assert not terminal_output_proves_success(dict(output, canonical_manifest_key=None), entry)
+    canonical = json.loads(uploaded[output["canonical_manifest_key"]])
+    assert any(row["key"].endswith("/state.bin") for row in canonical["files"])
+    result = json.loads(uploaded[output["serverless_result_key"]])
+    assert result["training_iteration"] == 2
+    assert result["lock_sha256"] == hashlib.sha256(b"locked").hexdigest()
+    assert "results_dir" not in result
+    if custom_results:
+        assert (tmp_path / "custom results" / "serverless_result.json").is_file()
+        with pytest.raises(ValueError, match="--self-destruct requires --results-dir"):
+            handler_module.validate_runtime(dict(job["input"], push_results=True))
 
 
 def test_handler_accepts_uploaded_tune_only_training_evidence(tmp_path):

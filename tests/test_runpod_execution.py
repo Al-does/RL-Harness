@@ -43,6 +43,7 @@ from tests.test_runpod_serverless import (
     _endpoint_response,
     _successful_output,
     _up_args,
+    configured_b2 as configured_b2,
 )
 
 

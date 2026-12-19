@@ -18,12 +18,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-try:
-    import runpod
-except ImportError:  # Local validation helpers do not require the worker SDK.
-    runpod = None
-
 _FLASH_DELIVERY = bool(os.environ.get("FLASH_APP"))
+_JAX_IMAGE = os.environ.get("RLH_SERVERLESS_RUNTIME") == "jax"
+_JAX_ENV = Path("/opt/jax")
 _STAGED_ARTIFACT_DIR = Path(__file__).resolve().parent
 WORK_ROOT = Path(
     "/tmp/rl-harness-flash-job" if _FLASH_DELIVERY else "/workspace/serverless-job"
@@ -42,12 +39,10 @@ _REQUIRED = {
     "library_repo_url": str,
     "library_ref": str,
     "image_digest": str,
-    "ray_version": str,
-    "torch_version": str,
-    "gymnasium_version": str,
     "push_results": bool,
     "results_branch": str,
 }
+_LEGACY_VERSIONS = {"ray_version": str, "torch_version": str, "gymnasium_version": str}
 _OPTIONAL = {
     "delivery": str,
     "launcher_job_id": str,
@@ -70,9 +65,9 @@ def log(message: str) -> None:
 
 
 def progress(job: dict[str, Any], message: str) -> None:
+    import runpod
+
     log(message)
-    if runpod is None:
-        raise RuntimeError("runpod worker SDK is unavailable")
     runpod.serverless.progress_update(job, message)
 
 
@@ -132,16 +127,34 @@ def _validate_repo_url(value: str, name: str) -> None:
         raise ValueError(f"{name} must be a credential-free GitHub HTTPS .git URL")
 
 
+def requested_runtime(argv: list[str]) -> str:
+    """Keep unqualified image jobs on the original legacy worker contract."""
+    values = []
+    for index, part in enumerate(argv):
+        option, equals, value = part.partition("=")
+        # The CLI also accepts unambiguous prefixes, starting at --runt.
+        if option.startswith("--runt") and "--runtime".startswith(option):
+            if not equals:
+                value = argv[index + 1] if index + 1 < len(argv) else ""
+            values.append(value)
+    if len(values) > 1 or (values and values[0] not in {"jax", "legacy"}):
+        raise ValueError("specify --runtime jax or --runtime legacy at most once")
+    return values[0] if values else "legacy"
+
+
 def validate_input(job: object) -> dict[str, Any]:
     if not isinstance(job, dict) or not isinstance(job.get("input"), dict):
         raise ValueError("job must contain an input object")
     value = job["input"]
-    allowed = set(_REQUIRED) | set(_OPTIONAL)
-    if not set(_REQUIRED).issubset(value) or not set(value).issubset(allowed):
-        missing = sorted(set(_REQUIRED) - set(value))
+    if _JAX_IMAGE != (value.get("runtime") == "jax"):
+        raise ValueError("job runtime does not match the Serverless worker image")
+    required = _REQUIRED | ({"runtime": str} if _JAX_IMAGE else _LEGACY_VERSIONS)
+    allowed = set(required) | set(_OPTIONAL)
+    if not set(required).issubset(value) or not set(value).issubset(allowed):
+        missing = sorted(set(required) - set(value))
         extra = sorted(set(value) - allowed)
         raise ValueError(f"invalid input fields; missing={missing}, extra={extra}")
-    for key, expected in _REQUIRED.items():
+    for key, expected in required.items():
         if type(value[key]) is not expected:
             raise ValueError(f"{key} has the wrong type")
         if _SECRET_NAME.search(key):
@@ -152,6 +165,8 @@ def validate_input(job: object) -> dict[str, Any]:
     delivery = value.get("delivery", "runpod-image")
     if delivery not in {"runpod-image", "runpod-flash-artifact"}:
         raise ValueError("delivery is unsupported")
+    if _JAX_IMAGE and delivery != "runpod-image":
+        raise ValueError("JAX requires image delivery")
     if "launcher_job_id" in value and not value["launcher_job_id"].strip():
         raise ValueError("launcher_job_id must not be empty")
     for key in ("experiment_ref", "library_ref"):
@@ -171,7 +186,9 @@ def validate_input(job: object) -> dict[str, Any]:
         raise ValueError(
             "run_argv must invoke an experiments.*.experiment module"
         )
-    if argv.count("--upload-artifacts") != 1:
+    if delivery == "runpod-image" and requested_runtime(argv) != value.get("runtime", "legacy"):
+        raise ValueError("run_argv runtime does not match the worker contract")
+    if argv.count("--upload-artifacts") != 1 or "--no-upload-artifacts" in argv:
         raise ValueError("run_argv must include --upload-artifacts exactly once")
     run_ids: list[str] = []
     for index, part in enumerate(argv):
@@ -227,11 +244,13 @@ def experiment_env(mlflow_run_id: str) -> dict[str, str]:
         "GIT_CONFIG_VALUE_0",
     ):
         env.pop(key, None)
-    python_bin = str(PYTHON.parent)
+    python_bin = str(_JAX_ENV / "bin" if _JAX_IMAGE else PYTHON.parent)
+    if _JAX_IMAGE:
+        env["JAX_PLATFORMS"] = "cuda"
     env.update(
         {
             "PATH": f"{python_bin}:{env.get('PATH', '')}",
-            "VIRTUAL_ENV": str(Path(sys.prefix)),
+            "VIRTUAL_ENV": str(_JAX_ENV if _JAX_IMAGE else Path(sys.prefix)),
             "PYTHONPATH": os.pathsep.join(
                 part
                 for part in (
@@ -254,7 +273,8 @@ def checkout(url: str, ref: str, target: Path) -> str:
     env = git_auth_env()
     run(["git", "clone", "--filter=blob:none", "--no-checkout", url, str(target)], env=env)
     run(["git", "fetch", "--depth", "1", "origin", ref], cwd=target, env=env)
-    run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=target)
+    # A partial clone fetches missing blobs lazily during checkout.
+    run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=target, env=env)
     result = run(
         ["git", "rev-parse", "HEAD"],
         cwd=target,
@@ -275,6 +295,22 @@ def checkout(url: str, ref: str, target: Path) -> str:
 
 
 def install_sources() -> None:
+    if _JAX_IMAGE:
+        # The SDK stays in /opt/venv. The image supplies locked wheels and
+        # setuptools, so a mismatched lock fails before training, even offline.
+        run(
+            [
+                "uv", "sync", "--locked", "--offline", "--no-build-isolation",
+                "--no-default-groups", "--group", "jax-cuda",
+            ],
+            cwd=EXPERIMENT_DIR,
+            env={
+                "PATH": os.environ["PATH"],
+                "PYTHONPATH": "/opt/build-deps",
+                "UV_PROJECT_ENVIRONMENT": str(_JAX_ENV),
+            },
+        )
+        return
     if _FLASH_DELIVERY:
         # Flash supplies Python and the heavy Torch runtime. Use a non-editable
         # install so namespace packages such as devops are copied into
@@ -316,7 +352,7 @@ def install_sources() -> None:
 
 
 def _execution_helper(name: str) -> Any:
-    """Load a post-training helper from the exact per-job harness checkout."""
+    """Use image helpers for Serverless and the checked-out helpers for Flash."""
     if name not in _EXECUTION_HELPERS:
         raise ValueError(f"unsupported execution helper: {name}")
     if not _FLASH_DELIVERY:
@@ -340,7 +376,39 @@ def _execution_helper(name: str) -> Any:
     return module
 
 
+def validate_publication_path(results_dir: str | Path | None) -> None:
+    """Match the results publisher's Git pathspec and artifact exclusions."""
+    if results_dir is None:
+        return
+    path = Path(os.path.normpath(EXPERIMENT_DIR / results_dir))
+    root = EXPERIMENT_DIR / "experiments"
+    if not path.is_relative_to(root) or "artifacts" in path.relative_to(root).parts:
+        raise ValueError(
+            "--self-destruct requires --results-dir under experiments/ outside artifacts/"
+        )
+
+
 def validate_runtime(spec: dict[str, Any]) -> dict[str, str]:
+    if _JAX_IMAGE:
+        # A separate process releases the probe's CUDA context before training.
+        try:
+            output = subprocess.check_output(
+                [
+                    str(_JAX_ENV / "bin/python"),
+                    str(_STAGED_ARTIFACT_DIR / "jax_preflight.py"),
+                    *spec["run_argv"][1:],
+                ],
+                cwd=EXPERIMENT_DIR,
+                env=experiment_env(""),
+                text=True,
+            )
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError("JAX CUDA 13 preflight failed") from error
+        runtime = json.loads(output)
+        if spec["push_results"]:
+            validate_publication_path(runtime.get("results_dir"))
+        return runtime
+
     import gymnasium
     import ray
     import torch
@@ -482,9 +550,9 @@ def _manifest_represents_path(
     return False
 
 
-def _jax_updates(manifest: dict[str, Any], files: list[object]) -> int:
+def _jax_updates(manifest: dict[str, Any], files: list[object], prefix: str) -> int:
     """Map completed JAX updates to the provider's training_iteration field."""
-    runner = manifest["jax_runner"]
+    runner = manifest.get("jax_runner")
     if not isinstance(runner, dict):
         raise RuntimeError("Invalid JAX runner metadata")
     batch = runner.get("env_steps_per_update")
@@ -499,7 +567,10 @@ def _jax_updates(manifest: dict[str, Any], files: list[object]) -> int:
     uploaded = {
         row.get("relative_path")
         for row in files
-        if isinstance(row, dict) and row.get("kind", "artifact") == "artifact"
+        if isinstance(row, dict)
+        and row.get("kind", "artifact") == "artifact"
+        and row["size_bytes"] > 0
+        and row["key"] == f"{prefix}/{row.get('relative_path')}"
     }
     for path in ("metrics.jsonl", f"{checkpoint}/state.bin", f"{checkpoint}/metadata.json"):
         if path not in uploaded:
@@ -532,9 +603,12 @@ def validate_run_outputs(
     experiment_dir: Path,
     run_argv: list[str],
     run_name: str,
+    *,
+    results_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Validate local completion, durable artifacts, and training evidence."""
-    results_dir = _results_directory(experiment_dir, run_argv, run_name)
+    if results_dir is None:
+        results_dir = _results_directory(experiment_dir, run_argv, run_name)
     run_manifest_path = results_dir / "run_manifest.json"
     remote_manifest_path = results_dir / "remote_artifacts.json"
     run_manifest = _json_object(run_manifest_path, "run_manifest.json")
@@ -575,8 +649,22 @@ def validate_run_outputs(
     if not checkpoint_keys:
         raise RuntimeError("no checkpoint-like uploaded artifact was recorded")
     training_iterations: list[float] = []
-    if "jax_runner" in run_manifest:
-        training_iterations.append(_jax_updates(run_manifest, files))
+    bucket = remote_manifest.get("bucket")
+    prefix = remote_manifest.get("prefix")
+    if not isinstance(bucket, str) or not bucket:
+        raise RuntimeError("remote artifact manifest omitted bucket")
+    if not isinstance(prefix, str) or not prefix.strip("/"):
+        raise RuntimeError("remote artifact manifest omitted prefix")
+    prefix = prefix.strip("/")
+    expect_jax = requested_runtime(run_argv) == "jax"
+    if expect_jax and run_manifest.get("hardware", {}).get("jax_backend") != "gpu":
+        raise RuntimeError("run manifest does not prove JAX GPU execution")
+    if expect_jax or "jax_runner" in run_manifest:
+        training_iterations.append(_jax_updates(run_manifest, files, prefix))
+        # Surface the final checkpoint even when earlier saves exceed the
+        # provider output limit.
+        final = f"/checkpoints/step_{run_manifest['env_steps']:012d}/"
+        checkpoint_keys.sort(key=lambda key: final not in key)
     else:
         for progress_path in _training_progress_paths(results_dir, run_manifest):
             training_iterations.extend(_training_iterations(progress_path))
@@ -612,18 +700,12 @@ def validate_run_outputs(
             "no valid positive training_iteration in training_curves.jsonl, "
             "legacy progress.jsonl, or uploaded Tune result.json"
         )
-    bucket = remote_manifest.get("bucket")
-    prefix = remote_manifest.get("prefix")
-    if not isinstance(bucket, str) or not bucket:
-        raise RuntimeError("remote artifact manifest omitted bucket")
-    if not isinstance(prefix, str) or not prefix:
-        raise RuntimeError("remote artifact manifest omitted prefix")
     return {
         "results_dir": results_dir,
         "run_manifest_path": run_manifest_path,
         "remote_manifest_path": remote_manifest_path,
         "bucket": bucket,
-        "prefix": prefix.strip("/"),
+        "prefix": prefix,
         "artifact_file_count": len(files),
         # Keep provider output compact; the uploaded manifest retains all keys.
         "checkpoint_keys": checkpoint_keys[:20],
@@ -747,10 +829,11 @@ def start_mlflow(
             "runpod.serverless.job_id": job_id,
             "runpod.serverless.worker_id": os.environ.get("RUNPOD_POD_ID", ""),
             "runpod.gpu.actual": runtime["gpu_name"],
-            "runtime.cuda": runtime["cuda_version"],
-            "runtime.ray": runtime["ray_version"],
-            "runtime.torch": runtime["torch_version"],
-            "runtime.gymnasium": runtime["gymnasium_version"],
+            **{
+                f"runtime.{key.removesuffix('_version')}": value
+                for key, value in runtime.items()
+                if key.endswith("_version")
+            },
         }
     )
     return active.info.run_id
@@ -893,6 +976,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         progress(job, "phase=BOOTSTRAP: exact commits checked out; installing")
         install_sources()
         runtime = validate_runtime(spec)
+        results_override = runtime.pop("results_dir", None)
         progress(
             job,
             "phase=TRAINING: "
@@ -906,12 +990,12 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             runtime=runtime,
         )
         experiment_argv = spec["run_argv"]
-        if spec.get("delivery") == "runpod-flash-artifact":
+        if _JAX_IMAGE or spec.get("delivery") == "runpod-flash-artifact":
             # Console-script execution fixes sys.path[0] to /usr/local/bin in
             # the managed Flash runtime. Module execution keeps the experiment
             # checkout (cwd) importable as a namespace package.
             experiment_argv = [
-                str(PYTHON),
+                str(_JAX_ENV / "bin/python" if _JAX_IMAGE else PYTHON),
                 "-m",
                 "harness.cli",
                 *spec["run_argv"][1:],
@@ -940,6 +1024,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             EXPERIMENT_DIR,
             spec["run_argv"],
             spec["run_name"],
+            results_dir=Path(results_override) if results_override else None,
         )
         finish_mlflow(mlflow_run_id, "FINISHED", strict=True)
         mlflow_prefix = upload_mlflow(spec["run_name"])
@@ -955,17 +1040,13 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             "delivery": spec.get("delivery", "runpod-image"),
             "endpoint_id": endpoint_id,
             "job_id": job_id,
-            "gpu_name": runtime["gpu_name"],
-            "cuda_version": runtime["cuda_version"],
-            "ray_version": runtime["ray_version"],
-            "torch_version": runtime["torch_version"],
-            "gymnasium_version": runtime["gymnasium_version"],
-            "python_version": runtime["python_version"],
+            **runtime,
             "training_iteration": evidence["training_iteration"],
             "artifact_file_count": evidence["artifact_file_count"],
             "checkpoint_keys": evidence["checkpoint_keys"],
             "remote_manifest_key": remote_manifest_key,
             "serverless_result_key": serverless_result_key,
+            "canonical_manifest_key": f"{prefix}/metadata/durability_manifest.json",
             "mlflow_prefix": mlflow_prefix,
             "workload_success": True,
             "terminal_reason": "success",
@@ -1010,8 +1091,8 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
-    if runpod is None:
-        raise RuntimeError("runpod worker SDK is unavailable")
+    import runpod
+
     runpod.serverless.start({"handler": handler})
 
 
