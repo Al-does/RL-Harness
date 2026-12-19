@@ -86,13 +86,13 @@ The CLI handles configured artifact uploads at run end. Pass
 `harness.storage.b2.download_jax_checkpoint` to recover an interrupted run.
 See [artifact storage](../docs/artifact_storage.md#recovering-an-interrupted-jax-run).
 
-Verify with `JAX_PLATFORMS=cpu uv run --extra jax pytest -q tests/test_jax_runner.py`.
+Verify with `JAX_PLATFORMS=cpu uv run --locked pytest -q tests/test_jax_runner.py`.
 
-## Ray lifecycle
+## Legacy Ray lifecycle
 
-Prefer Tune for ordinary execution, sweeps, stopping, checkpoint retention,
-failure handling, and trial metadata. Do not require Tune: `run(context)` must
-also support direct RLlib, supervised, offline, or custom workflows.
+Historical Tune recipes delegate execution, sweeps, stopping, checkpoint
+retention, failure handling and trial metadata to Tune. `run(context)` also
+supports direct RLlib, supervised, offline and custom workflows.
 
 ### Where the training loop lives
 
@@ -173,7 +173,7 @@ episode-count sampling, complete-episode batch mode, and observed episode ending
 raise errors instead of hanging or silently reporting partial returns. Selection
 is not inferred from any environment's config keys.
 
-Verify with `uv run pytest -q tests/legacy/test_env_runners.py tests/test_architecture.py`.
+Verify with `uv run --locked --extra legacy pytest -q tests/legacy/test_env_runners.py tests/test_architecture.py`.
 The tests reproduce upstream retention, check recurrent-array reclamation across
 repeated samples with/without metrics polling, and preserve standard finite-task
 metrics. Recheck this private-cache workaround when upgrading the pinned Ray.

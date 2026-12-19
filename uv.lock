@@ -3375,7 +3375,6 @@ visualization = [
 [package.dev-dependencies]
 dev = [
     { name = "pytest" },
-    { name = "rl-harness", extra = ["legacy"] },
 ]
 devops = [
     { name = "vastai" },
@@ -3401,10 +3400,7 @@ requires-dist = [
 provides-extras = ["storage", "visualization", "jax", "jax-cuda", "legacy"]
 
 [package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=9.1.1" },
-    { name = "rl-harness", extras = ["legacy"] },
-]
+dev = [{ name = "pytest", specifier = ">=9.1.1" }]
 devops = [{ name = "vastai", specifier = ">=0.2.0" }]
 flash = [{ name = "runpod-flash" }]
 

@@ -2,5 +2,5 @@
   "build": {
     "dockerfile": "Dockerfile"
   },
-  "install": "uv sync --group dev"
+  "install": "uv sync --locked"
 }

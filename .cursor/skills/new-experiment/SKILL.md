@@ -24,7 +24,7 @@ Then:
 - inspect `git status` and preserve existing changes;
 - inspect one structurally similar experiment, but do not copy its domain
   assumptions;
-- search existing Ray/RLlib/Tune, harness, environment, model, loss, and
+- search existing JAX, harness, environment, model, loss, and
   analysis components before inventing another abstraction;
 - identify the smallest smoke test that exercises the real extension points.
 
@@ -62,10 +62,10 @@ Ownership (two repos — never mix them in one commit):
 |---|---|---|
 | Complete recipe, budget, seed policy, condition-specific classes/adapters | personal experiment repo | `experiments/` |
 | Gymnasium simulation, validated env config, domain solvers/targets | `rl-harness` | `envs/` |
-| Reusable `nn.Module`, encoder, head, RLModule | `rl-harness` | `learners/` |
+| Reusable model, encoder, head, collector or learner update | `rl-harness` | `learners/` |
 | Reusable tensor objective or cooperative Learner mixin | `rl-harness` | `losses/` |
 | Generic checkpoint, rollout, probe, metric, aggregation, plotting operation | `rl-harness` | `analysis/` |
-| Runtime context, artifacts, hardware, Ray setup, generic runners, CLI | `rl-harness` | `harness/` |
+| Runtime context, artifacts, hardware, device preflight, generic runners, CLI | `rl-harness` | `harness/` |
 | Remote execution and infrastructure | `rl-harness` | `devops/` |
 
 Dependencies point from the experiment repo into `rl-harness`, never backward.
@@ -141,10 +141,20 @@ Do not add scientific hyperparameters to it. Put scientific choices in
 Use `context.seed` directly. Never write `context.seed or 42`: seed `0` is
 valid. If `None` is unsupported, reject it explicitly.
 
-The runner configures Ray, but the recipe must still apply the selected
-hardware profile to its `AlgorithmConfig` resources.
+## 6. Compose JAX training in `run(context)`
 
-## 6. Build a fresh RLlib configuration
+Start with the JAX contracts in `envs/AGENTS.md`, `learners/AGENTS.md`
+and `harness/AGENTS.md`. Choose the simulator, model, objective and budget
+in the recipe. Pass the resulting learner's `init`, `update` and
+`env_steps_per_update` to `harness.jax_runner.run_jax`. Carry explicit keys
+and fixed-shape arrays through the compiled rollout and update. Keep host
+IO outside the update. Record compatibility-sensitive settings in metadata
+and select the checkpoint steps and model snapshot the analysis requires.
+
+### Historical RLlib recipes
+
+Use an experiment environment with `rl-harness[legacy]`. The runner configures
+Ray. Apply the selected hardware profile to the `AlgorithmConfig` resources.
 
 Adapt this shape; do not copy placeholder science:
 
@@ -232,13 +242,14 @@ Write:
 
 - compact JSON/CSV summaries, findings, tables, and figures to
   `context.results_dir`;
-- Tune trees, full checkpoints, `.pt` files, raw rollouts, event files, and
+- JAX state and model snapshots, Tune trees, `.pt` files, raw rollouts, event files, and
   large logs to `context.artifacts_dir`.
 
-Use `RunArtifacts` for standard paths and records. Use public RLlib checkpoint
-APIs; never reach through private Learner or module attributes.
+Use `RunArtifacts` for standard paths and records. For JAX, check initial,
+intermediate and final checkpoints and test resume with the same seed and
+recipe metadata. Use `harness.jax_checkpoints` for recovery and model reads.
 
-If analysis needs learning-time checkpoints, follow
+For legacy RLlib analysis needing learning-time checkpoints, follow
 `docs/checkpoint_strategy.md`. A final-only checkpoint is insufficient for
 N-init or training curves, while `num_to_keep` alone cannot create a step-zero
 checkpoint.
@@ -268,7 +279,8 @@ required.
 At minimum:
 
 1. Import the experiment normally (from the experiment repo).
-2. Build two configs and confirm they are distinct.
+2. Verify initialization, update shapes and finite metrics. For RLlib,
+   build two configs and confirm they are distinct.
 3. Assert seed/resource/smoke settings.
 4. If you changed `rl-harness`, run focused library tests with inline fixtures.
 5. Run one real smoke path through the actual extension point.
@@ -279,12 +291,12 @@ Typical commands (note the cwd):
 ```bash
 # Experiment smoke — from the personal experiment repo
 cd /path/to/rl-experiments   # or your fork
-uv run rl-harness experiments.<study>.<condition>.experiment \
-  --smoke --hardware-profile cpu
+uv run --locked rl-harness experiments.<study>.<condition>.experiment \
+  --runtime jax --smoke --hardware-profile cpu --no-upload-artifacts
 
 # Library gate — only when rl-harness changed; from the library checkout
 cd /path/to/rl-harness
-uv run pytest -q -m "not slow"
+uv run --locked pytest -q -m "not slow"
 ```
 
 Do not launch a full research run as a test.
@@ -294,6 +306,9 @@ library checkout. The Vast `--run` command executes inside the activated,
 pre-synced `.venv` on the box; do **not** prefix that remote command with
 `uv run` (local Mac provisioning still uses `uv run --group devops ...`).
 
+For legacy changes, add `--extra legacy` to the library's `uv run`. In an
+experiment repo providing a legacy group, use `uv run --locked --group legacy`
+and pass `--runtime legacy` to the CLI.
 After Tune, inspect `tune_summary.json` and verify every trial status. Do not
 infer trial success solely from the outer process exit status.
 
