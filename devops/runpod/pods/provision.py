@@ -25,7 +25,7 @@ from .client import (
     resolve_api_key,
 )
 from .config import CONFIG, RunPodConfig
-from .images import ImageResolutionError, resolve_image_digest
+from .images import LEGACY_POD_DIGEST, ImageResolutionError, resolve_image_digest
 from .redaction import redact_pod_metadata, redact_sensitive
 
 def _utc_now() -> str:
@@ -510,6 +510,9 @@ def cmd_up(args, cfg: RunPodConfig) -> int:
         image, image_digest = resolve_image_digest(pod_image)
     except ImageResolutionError as error:
         log(str(error))
+        return 2
+    if image_digest.lower() == LEGACY_POD_DIGEST:
+        log("--image requires a JAX Pod image")
         return 2
 
     estimated_price = cfg.PUBLIC_4090_PRICE_PER_HOUR

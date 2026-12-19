@@ -26,6 +26,7 @@ from devops.runpod.execution.phases import (
 from devops.runpod.execution.preflight import PreflightError, run_preflight
 from devops.runpod.execution.progress import classify_provider_status, emit_phase
 from devops.runpod.execution.resources_plan import print_resource_cost_plan
+from devops.runpod.pods.images import LEGACY_POD_DIGEST
 from harness.storage.b2 import b2_env_for_remote
 
 from .client import ServerlessClient, ServerlessClientError, resolve_api_key
@@ -647,7 +648,9 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         if args.fallback == "pods":
             if not args.pod_image:
                 raise ValueError("--fallback pods requires --pod-image")
-            resolve_image(args.pod_image)
+            _, pod_digest = resolve_image(args.pod_image)
+            if pod_digest == LEGACY_POD_DIGEST:
+                raise ValueError("--pod-image requires a JAX Pod image")
         options = parse_jax_options(run_argv[1:])
         if args.self_destruct:
             validate_publication_path(options.results_dir)

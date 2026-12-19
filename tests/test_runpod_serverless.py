@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import devops.serverless.handler as handler_module
+from devops.runpod.pods.images import LEGACY_POD_DIGEST
 from devops.serverless import jax_preflight
 from devops.serverless.client import (
     ServerlessClient,
@@ -714,6 +715,10 @@ def test_jax_dry_run_resolves_fork_and_rejects_incompatible_workers(monkeypatch,
     for directory in ("experiments", "experiments/test/results/custom"):
         args.run = f"{command} --results-dir {directory}"
         assert cmd_up(args, cfg) == 0
+    args.fallback = "pods"
+    args.pod_image = f"example/pod@{LEGACY_POD_DIGEST}"
+    assert cmd_up(args, cfg) == 2
+    assert "JAX Pod image" in capsys.readouterr().out
 
 
 def test_up_requires_b2_durability_contract_before_spend(

@@ -14,6 +14,7 @@ from devops.runpod.pods.client import (
     reject_explicitly_unsafe_pod,
 )
 from devops.runpod.pods.config import RunPodConfig
+from devops.runpod.pods.images import LEGACY_POD_DIGEST
 from devops.runpod.pods.provision import (
     _ssh_command,
     build_create_request,
@@ -295,10 +296,6 @@ def test_dry_run_validates_without_creating_pod(tmp_path, monkeypatch, capsys):
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("RUNPOD_API_KEY", "runpod-secret")
     monkeypatch.setenv("GH_TOKEN", "github-secret")
-    monkeypatch.setattr(
-        "devops.runpod.pods.provision.resolve_image_digest",
-        lambda image: ("example/jax-pod@sha256:abc", "sha256:abc"),
-    )
     args = build_parser().parse_args(
         [
             "up",
@@ -314,6 +311,9 @@ def test_dry_run_validates_without_creating_pod(tmp_path, monkeypatch, capsys):
 
     assert cmd_up(args, cfg) == 2
     assert "--image is required" in capsys.readouterr().out
+    args.image = f"example/pod@{LEGACY_POD_DIGEST}"
+    assert cmd_up(args, cfg) == 2
+    assert "JAX Pod image" in capsys.readouterr().out
     args.image = "example/jax-pod@sha256:" + "d" * 64
     assert cmd_up(args, cfg) == 0
     output = capsys.readouterr().out
