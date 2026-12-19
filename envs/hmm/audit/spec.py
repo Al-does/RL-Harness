@@ -151,6 +151,11 @@ class AuditSpec:
             raise TypeError("reset_emission must be a bool")
         if not self.reset_emission and self.delay != 0:
             raise ValueError("reset_emission=False requires delay=0")
+        if edges is not None and self.delay == 1 and n_actions > 1:
+            if not np.allclose(edges, edges[0:1], atol=1e-12, rtol=0.0):
+                raise ValueError(
+                    "controlled edge-emitting specs currently require delay=0"
+                )
 
         agg: np.ndarray | None = None
         if self.aggregation_matrix is not None:
