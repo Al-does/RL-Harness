@@ -14,9 +14,11 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
+from .models import ModelOutput
+
 
 @dataclass(frozen=True)
-class TransformerSpec:
+class TransformerActorCritic:
     obs_dim: int
     num_actions: int
     d_model: int = 64
@@ -39,6 +41,32 @@ class TransformerSpec:
     def lookback(self) -> int:
         return self.n_layers * self.context_len
 
+    def init(self, key):
+        return init_params(self, key)
+
+    def initial_memory(self, batch_size):
+        return jax.tree.map(
+            lambda leaf: jnp.broadcast_to(leaf, (batch_size, *leaf.shape)),
+            empty_cache(self),
+        )
+
+    def rebuild_memory(self, params, history, lengths):
+        return jax.vmap(lambda obs, n: rebuild_cache(self, params, obs, n))(
+            history, lengths
+        )
+
+    def step(self, params, memory, obs):
+        embedding, memory = jax.vmap(
+            lambda cache, row: encode_step(self, params, cache, row)
+        )(memory, obs)
+        return ModelOutput(*heads(params, embedding), embedding), memory
+
+    def sequence(self, params, obs, episode_id):
+        embedding = jax.vmap(
+            lambda rows, ids: encode_window(self, params, rows, ids)
+        )(obs, episode_id)
+        return ModelOutput(*heads(params, embedding), embedding)
+
 
 def _linear(key: jax.Array, fan_in: int, fan_out: int) -> dict[str, jax.Array]:
     bound = 1.0 / math.sqrt(fan_in)
@@ -53,7 +81,7 @@ def _layer_norm_params(width: int) -> dict[str, jax.Array]:
     return {"scale": jnp.ones(width), "bias": jnp.zeros(width)}
 
 
-def init_params(spec: TransformerSpec, key: jax.Array) -> dict:
+def init_params(spec: TransformerActorCritic, key: jax.Array) -> dict:
     """PyTorch-default (Kaiming-uniform) initialisation."""
 
     d = spec.d_model
@@ -136,7 +164,7 @@ def heads(params: dict, embedding: jax.Array) -> tuple[jax.Array, jax.Array]:
 
 
 def encode_window(
-    spec: TransformerSpec,
+    spec: TransformerActorCritic,
     params: dict,
     obs: jax.Array,
     episode_ids: jax.Array,
@@ -175,12 +203,12 @@ class KVCache(NamedTuple):
     length: jax.Array  # number of valid trailing slots
 
 
-def empty_cache(spec: TransformerSpec) -> KVCache:
+def empty_cache(spec: TransformerActorCritic) -> KVCache:
     shape = (spec.n_layers, spec.n_heads, spec.context_len, spec.head_dim)
     return KVCache(jnp.zeros(shape), jnp.zeros(shape), jnp.int32(0))
 
 
-def rebuild_cache(spec: TransformerSpec, params: dict, history, length) -> KVCache:
+def rebuild_cache(spec: TransformerActorCritic, params: dict, history, length) -> KVCache:
     """Replay right-aligned raw history from the current episode in parallel."""
     if history.shape != (spec.lookback, spec.obs_dim):
         raise ValueError("history must have shape (lookback, obs_dim)")
@@ -192,7 +220,7 @@ def rebuild_cache(spec: TransformerSpec, params: dict, history, length) -> KVCac
 
 
 def encode_step(
-    spec: TransformerSpec, params: dict, cache: KVCache, obs: jax.Array
+    spec: TransformerActorCritic, params: dict, cache: KVCache, obs: jax.Array
 ) -> tuple[jax.Array, KVCache]:
     """Advance one stream. Reset the cache at each episode boundary."""
     valid = jnp.arange(spec.context_len + 1) >= spec.context_len - cache.length

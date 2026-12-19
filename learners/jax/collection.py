@@ -66,6 +66,10 @@ def _rebuild_memory(model, params, rollout, empty):
     """Only replay raw observations of the unfinished episode, with current weights."""
     if model.lookback == 0:
         return empty
+    rebuild = getattr(model, "rebuild_memory", None)
+    if rebuild is not None:
+        current = rollout.history.episode_id == rollout.episode_id[:, None]
+        return rebuild(params, rollout.history.obs, current.sum(axis=1, dtype=jnp.int32))
 
     def advance(memory, row):
         _, updated = model.step(params, memory, row.obs)

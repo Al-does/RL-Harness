@@ -235,7 +235,6 @@ def test_compiled_training_learns_and_resumes_exactly(collection):
     assert all(x.shape == (4,) and np.isfinite(x).all() for x in metrics.values())
     np.testing.assert_array_equal(metrics["episodes"], [16] * 4)
     np.testing.assert_array_equal(metrics["gradient_updates"], [4] * 4)
-    np.testing.assert_array_equal(metrics["env_steps"], [48] * 4)
     assert metrics["reward_mean"][-1] > 0.85
 
 

@@ -29,6 +29,10 @@ exactly at `num_steps`. Choose `bootstrap_truncations=False` when time caps
 are finite-horizon ends. Streaming resets individual rows and reconstructs
 memory from `model.lookback` raw observations after every update. A model's
 `step` and causal `sequence` must agree across resets, padding and updates.
+Streaming models may supply `rebuild_memory(params, history, lengths)` to
+replay right-aligned history in parallel. Only the last `lengths[i]` rows
+belong to the current episode. The banded `TransformerActorCritic` retains
+`n_layers * context_len` raw observations for this purpose.
 See `jax/models.py` for the structural protocol. Keep privileged targets out
 of both model inputs. See `losses/AGENTS.md` for auxiliary heads.
 

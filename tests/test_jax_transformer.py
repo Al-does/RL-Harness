@@ -8,7 +8,7 @@ from learners.jax import transformer as model
 
 
 def test_cached_embeddings_match_causal_replay_across_reset_and_weight_change():
-    spec = model.TransformerSpec(3, 2, d_model=16, n_layers=2, n_heads=2, context_len=3)
+    spec = model.TransformerActorCritic(3, 2, d_model=16, n_layers=2, n_heads=2, context_len=3)
     first, second, data = jax.random.split(jax.random.key(42), 3)
     old = model.init_params(spec, first)
     new = model.init_params(spec, second)

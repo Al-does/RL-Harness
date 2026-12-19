@@ -270,7 +270,6 @@ def make_ppo(
             )
         finished = trajectory.terminated | trajectory.truncated
         metrics.update(
-            env_steps=jnp.int32(config.batch_size),
             gradient_updates=jnp.int32(config.num_epochs * config.num_minibatches),
             episodes=finished.sum(),
             episode_return_sum=trajectory.episode_return.sum(),

@@ -11,6 +11,7 @@ from .collection import (
 from .models import ActorCritic, MLPActorCritic, ModelOutput, evaluate_sequence
 from .ppo import PPO, PPOConfig, PPOState, make_ppo
 from .returns import gae
+from .transformer import TransformerActorCritic
 
 __all__ = [
     "ActorCritic",
@@ -22,6 +23,7 @@ __all__ = [
     "PPOState",
     "Rollout",
     "Trajectory",
+    "TransformerActorCritic",
     "collect_episodes",
     "collect_streaming",
     "evaluate_sequence",
