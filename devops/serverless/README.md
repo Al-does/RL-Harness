@@ -71,10 +71,9 @@ reserve. It is not a provider-enforced hard dollar cap. Actual endpoint billing
 can post after deletion and is collected from `GET /v2/billing/serverless`.
 
 Cancellation may kill a worker without running Python `finally` blocks.
-The harness performs a final upload, but does not automatically upload periodic
-checkpoints. Long-running experiment code must explicitly checkpoint and upload
-to B2 during execution; final smoke evidence is still validated after normal
-completion. Serverless container disk is ephemeral.
+With `--upload-artifacts`, the JAX runner queues each scheduled checkpoint for
+B2 publication during training. Choose checkpoint steps in the recipe.
+Only completed uploads survive loss of the ephemeral worker.
 
 ## Publish the worker image
 
@@ -149,7 +148,13 @@ uv run python -m devops.serverless.provision up ... --yes
 The worker writes `serverless_result.json` before that push. It validates
 `run_manifest.json` and `remote_artifacts.json`: completion, nonempty hashed
 uploads, a checkpoint-like artifact, and positive `training_iteration` are
-mandatory. Training evidence may come from harness `progress.jsonl` or an
+mandatory. For JAX the handler reports the completed update count as
+`training_iteration`. It checks the absolute budget, step count, uploaded
+metrics and final checkpoint state and metadata. This requires a rebuilt
+worker image with the updated handler and CUDA JAX dependencies. The
+published legacy image above predates this support.
+
+Legacy training evidence may come from harness `progress.jsonl` or an
 uploaded Ray Tune `runtime.artifacts_dir/tune/**/result.json`; Tune evidence is
 accepted only when the artifacts directory remains inside the experiment
 checkout and the result file appears in the remote artifact manifest. It

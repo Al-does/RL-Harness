@@ -1,4 +1,4 @@
-"""Thin execution helpers for direct RLlib and Tune-managed runs."""
+"""Checkpoint upload worker and execution helpers for RLlib and Tune."""
 
 from __future__ import annotations
 
@@ -106,7 +106,11 @@ def _checkpoint_upload_policy(
 
 
 def _upload_checkpoint(
-    context: RunContext, path: Path, *, upload: bool | None
+    context: RunContext,
+    path: Path,
+    *,
+    upload: bool | None,
+    experiment_module: str | None = None,
 ) -> None:
     """Queue a best-effort B2 upload of a freshly saved checkpoint.
 
@@ -131,13 +135,24 @@ def _upload_checkpoint(
         for future in _PENDING_CHECKPOINT_UPLOADS
         if not future.done()
     ]
+    options = {"experiment_module": experiment_module} if experiment_module else {}
     future = _checkpoint_upload_worker().submit(
-        upload_artifact_directory, context, path
+        upload_artifact_directory, context, path, **options
     )
     _PENDING_CHECKPOINT_UPLOADS.append(future)
     future.add_done_callback(
         lambda done: _report_checkpoint_upload(path, done)
     )
+
+
+def queue_jax_checkpoint(
+    context: RunContext, path: Path, *, experiment_module: str | None
+) -> None:
+    """Overlap one immutable checkpoint upload with subsequent JAX updates."""
+    if context.upload_artifacts is not True:
+        return
+    wait_for_pending_checkpoint_uploads()
+    _upload_checkpoint(context, path, upload=None, experiment_module=experiment_module)
 
 
 def save_algorithm_checkpoint(
