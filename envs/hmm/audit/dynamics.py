@@ -41,15 +41,16 @@ def _spectral_properties(
     if n_unit == 1:
         pi = stationary_distribution(transition_matrix)
     else:
-        # Reducible chain: compute empirical Cesaro limit from initial distribution.
+        # Reducible chain: burn in past transient states, then Cesaro-average
+        # to handle periodic communicating classes.
         start = (
             np.full(n_states, 1.0 / n_states, dtype=np.float64)
             if initial_distribution is None
             else np.asarray(initial_distribution, dtype=np.float64)
         )
-        cur = start.copy()
+        cur = start @ np.linalg.matrix_power(transition_matrix, 1024)
         acc = np.zeros(n_states, dtype=np.float64)
-        n_steps = 2000
+        n_steps = 500
         for _ in range(n_steps):
             acc += cur
             cur = cur @ transition_matrix
@@ -184,9 +185,12 @@ def analyze_dynamics(spec_or_model: AuditSpec | HMMModel) -> DynamicsReport:
     if spec.is_controlled:
         ref_transition = spec.transition_matrices.mean(axis=0)
         ref_emission = spec.emission_matrices.mean(axis=0)
+        # Exact P(o | s) under uniform actions preserving (T_a, E_a) coupling
+        ref_token_from_state = spec.step_kernels().sum(axis=3).mean(axis=0).T
     else:
         ref_transition = spec.transition_matrices[0]
         ref_emission = spec.emission_matrices[0]
+        ref_token_from_state = ref_emission
 
     pi, second_mod, spectral_gap, mixing_time, n_unit, is_ergodic = (
         _spectral_properties(ref_transition, spec.initial_distribution)
@@ -206,11 +210,11 @@ def analyze_dynamics(spec_or_model: AuditSpec | HMMModel) -> DynamicsReport:
     expected_transitions = float(np.dot(occupancy_sum, leave_prob))
     stationary_transitions = float(spec.episode_length * np.dot(pi, leave_prob))
 
-    token_marginal = pi @ ref_emission
+    token_marginal = pi @ ref_token_from_state
     token_marginal = np.maximum(token_marginal, 0.0)
     token_marginal /= token_marginal.sum()
 
-    fh_token_marginal = (occupancy_sum / spec.episode_length) @ ref_emission
+    fh_token_marginal = (occupancy_sum / spec.episode_length) @ ref_token_from_state
     fh_token_marginal = np.maximum(fh_token_marginal, 0.0)
     fh_token_marginal /= fh_token_marginal.sum()
 
@@ -220,7 +224,7 @@ def analyze_dynamics(spec_or_model: AuditSpec | HMMModel) -> DynamicsReport:
 
     cond_entropy = float(
         sum(
-            pi[s] * _shannon_entropy_bits(ref_emission[s])
+            pi[s] * _shannon_entropy_bits(ref_token_from_state[s])
             for s in range(spec.n_states)
             if pi[s] > 0.0
         )
