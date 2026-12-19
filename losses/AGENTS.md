@@ -28,6 +28,16 @@ and evaluation. Heads share the model's sequence forward pass and can use
 `jax.lax.stop_gradient` inside `predict` to isolate encoder gradients.
 Test multiple heads, masks and zero-weight equivalence with inline fixtures.
 
+For critic-free updates use `clipped_policy_loss` with discounted returns.
+The likelihood ratio uses the sampling distribution. Pass separate
+`entropy_log_probs` to measure entropy before uniform exploration.
+
+`losses.jax.sac` computes exact categorical expectations. Use unscaled Q
+values for `actor_loss` and `critic_targets`. Only `critic_loss` compares
+network outputs with targets multiplied by `q_scale`. Shift successor values
+after encoding the entire causal history. Include the pre-reset observation
+when bootstrapping truncations.
+
 ## RLlib losses
 
 This folder holds reusable tensor loss operations and composable extensions

@@ -2,7 +2,7 @@
 
 ## Functional JAX training
 
-`learners.jax` contains pure actor-critic models, collectors, GAE and PPO.
+`learners.jax` contains pure models, collectors, returns, PPO and discrete SAC.
 An experiment supplies a bound single-environment `reset(key)` and
 `step(key, state, action)` returning the pre-reset observation. For example,
 given a vector observation and discrete actions:
