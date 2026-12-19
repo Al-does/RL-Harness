@@ -1,0 +1,254 @@
+"""CLI entrypoint for ``python -m envs.hmm.audit``."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Mapping, Sequence
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+from envs.hmm.audit.report import audit_environment
+from envs.hmm.audit.spec import AuditSpec, _resolve_symbol, load_spec
+from envs.hmm.audit.sweep import (
+    DEFAULT_OBJECTIVES,
+    InvariantCheck,
+    ParetoObjective,
+    SweepCandidate,
+    run_sweep,
+)
+
+
+def _parse_ks(raw: str) -> tuple[int, ...]:
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    return tuple(int(p) for p in parts)
+
+
+def _parse_json_mapping(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    parsed = json.loads(raw)
+    if not isinstance(parsed, Mapping):
+        raise ValueError("--kwargs must decode to a JSON object")
+    return dict(parsed)
+
+
+def _load_sweep_spec(
+    source: str,
+    *,
+    kwargs: Mapping[str, Any],
+) -> tuple[
+    list[SweepCandidate],
+    tuple[ParetoObjective, ...],
+    tuple[InvariantCheck, ...],
+    dict[str, Any],
+]:
+    path = Path(source)
+    if path.exists() and path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return _parse_sweep_mapping(data)
+
+    symbol = _resolve_symbol(source)
+    loaded = symbol(**kwargs) if callable(symbol) else symbol
+    if isinstance(loaded, Mapping):
+        return _parse_sweep_mapping(loaded)
+    if isinstance(loaded, Sequence):
+        candidates = [
+            item
+            if isinstance(item, SweepCandidate)
+            else SweepCandidate(
+                name=str(item["name"]),
+                spec=AuditSpec.from_dict(item["spec"]),
+                params=dict(item.get("params", {})),
+            )
+            for item in loaded
+        ]
+        return candidates, DEFAULT_OBJECTIVES, (), {}
+    raise TypeError(
+        f"sweep spec {source!r} returned unsupported type {type(loaded).__name__}"
+    )
+
+
+def _parse_sweep_mapping(
+    data: Mapping[str, Any],
+) -> tuple[
+    list[SweepCandidate],
+    tuple[ParetoObjective, ...],
+    tuple[InvariantCheck, ...],
+    dict[str, Any],
+]:
+    raw_candidates = data.get("candidates", [])
+    candidates: list[SweepCandidate] = []
+    for item in raw_candidates:
+        if isinstance(item, SweepCandidate):
+            candidates.append(item)
+        else:
+            spec_raw = item["spec"]
+            spec = (
+                spec_raw
+                if isinstance(spec_raw, AuditSpec)
+                else AuditSpec.from_dict(spec_raw)
+            )
+            candidates.append(
+                SweepCandidate(
+                    name=str(item.get("name", spec.name)),
+                    spec=spec,
+                    params=dict(item.get("params", {})),
+                )
+            )
+    raw_objectives = data.get("objectives")
+    objectives = (
+        tuple(
+            obj if isinstance(obj, ParetoObjective) else ParetoObjective.from_dict(obj)
+            for obj in raw_objectives
+        )
+        if raw_objectives
+        else DEFAULT_OBJECTIVES
+    )
+    raw_invariants = data.get("hard_invariants", ())
+    invariants = tuple(
+        inv if isinstance(inv, InvariantCheck) else InvariantCheck.from_dict(inv)
+        for inv in raw_invariants
+    )
+    audit_kwargs = dict(data.get("audit_kwargs", {}))
+    return candidates, objectives, invariants, audit_kwargs
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m envs.hmm.audit",
+        description="Deterministic CPU environment-audit toolkit for finite HMMs/POMDPs.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_audit = sub.add_parser("audit", help="Audit a single HMM/POMDP specification.")
+    p_audit.add_argument(
+        "--spec",
+        required=True,
+        help="Path to a JSON spec file or 'package.module:factory' import path.",
+    )
+    p_audit.add_argument(
+        "--kwargs",
+        default=None,
+        help="Optional JSON object of keyword arguments passed to the spec factory.",
+    )
+    p_audit.add_argument("--episode-length", type=int, default=None)
+    p_audit.add_argument("--delay", type=int, choices=(0, 1), default=None)
+    p_audit.add_argument("--no-reset-emission", action="store_true")
+    p_audit.add_argument("--suffix-ks", default="1,2,3,4")
+    p_audit.add_argument("--n-episodes", type=int, default=128)
+    p_audit.add_argument("--seed", type=int, default=42)
+    p_audit.add_argument("--steering", action="store_true")
+    p_audit.add_argument("--output-json", type=Path, default=None)
+    p_audit.add_argument("--output-md", type=Path, default=None)
+    p_audit.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+    )
+
+    p_sweep = sub.add_parser(
+        "sweep", help="Run a parametric sweep and report the Pareto frontier."
+    )
+    p_sweep.add_argument(
+        "--spec",
+        required=True,
+        help="Path to a JSON sweep file or 'package.module:sweep_factory' import path.",
+    )
+    p_sweep.add_argument("--kwargs", default=None)
+    p_sweep.add_argument("--n-episodes", type=int, default=None)
+    p_sweep.add_argument("--seed", type=int, default=None)
+    p_sweep.add_argument("--pareto-only", action="store_true")
+    p_sweep.add_argument("--output-json", type=Path, default=None)
+    p_sweep.add_argument("--output-csv", type=Path, default=None)
+    p_sweep.add_argument("--output-md", type=Path, default=None)
+    p_sweep.add_argument(
+        "--format",
+        choices=("markdown", "csv", "json"),
+        default="markdown",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.command == "audit":
+        overrides: dict[str, Any] = {}
+        if args.episode_length is not None:
+            overrides["episode_length"] = args.episode_length
+        if args.delay is not None:
+            overrides["delay"] = args.delay
+        if args.no_reset_emission:
+            overrides["reset_emission"] = False
+
+        spec = load_spec(
+            args.spec,
+            kwargs=_parse_json_mapping(args.kwargs),
+            overrides=overrides,
+        )
+        report = audit_environment(
+            spec,
+            suffix_ks=_parse_ks(args.suffix_ks),
+            n_episodes=args.n_episodes,
+            seed=args.seed,
+            compute_steering=args.steering,
+        )
+        if args.output_json is not None:
+            args.output_json.parent.mkdir(parents=True, exist_ok=True)
+            args.output_json.write_text(report.to_json() + "\n", encoding="utf-8")
+        if args.output_md is not None:
+            args.output_md.parent.mkdir(parents=True, exist_ok=True)
+            args.output_md.write_text(report.to_markdown(), encoding="utf-8")
+
+        if args.format == "json":
+            sys.stdout.write(report.to_json() + "\n")
+        else:
+            sys.stdout.write(report.to_markdown())
+        return 0
+
+    if args.command == "sweep":
+        candidates, objectives, invariants, audit_kwargs = _load_sweep_spec(
+            args.spec, kwargs=_parse_json_mapping(args.kwargs)
+        )
+        if args.n_episodes is not None:
+            audit_kwargs["n_episodes"] = args.n_episodes
+        if args.seed is not None:
+            audit_kwargs["seed"] = args.seed
+
+        result = run_sweep(
+            candidates,
+            objectives=objectives,
+            hard_invariants=invariants,
+            audit_kwargs=audit_kwargs,
+        )
+        json_text = json.dumps(result.to_dict(), indent=2) + "\n"
+        csv_text = result.to_csv(pareto_only=args.pareto_only)
+        md_text = result.to_markdown(pareto_only=args.pareto_only)
+
+        if args.output_json is not None:
+            args.output_json.parent.mkdir(parents=True, exist_ok=True)
+            args.output_json.write_text(json_text, encoding="utf-8")
+        if args.output_csv is not None:
+            args.output_csv.parent.mkdir(parents=True, exist_ok=True)
+            args.output_csv.write_text(csv_text, encoding="utf-8")
+        if args.output_md is not None:
+            args.output_md.parent.mkdir(parents=True, exist_ok=True)
+            args.output_md.write_text(md_text, encoding="utf-8")
+
+        if args.format == "json":
+            sys.stdout.write(json_text)
+        elif args.format == "csv":
+            sys.stdout.write(csv_text)
+        else:
+            sys.stdout.write(md_text)
+        return 0
+
+    parser.error(f"unknown command: {args.command}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
