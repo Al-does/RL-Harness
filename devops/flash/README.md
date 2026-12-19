@@ -1,13 +1,14 @@
 # RunPod Flash (no user-managed Docker image)
 
 `devops.flash` is an alternative to the image-backed `devops.serverless`
-backend. Flash uploads source plus non-Torch Python dependencies into RunPod's
-managed GPU runtime. This repository does not build or publish a worker image.
+backend. Flash packages the worker, shared handler and GPU probe into a
+source artifact for the managed Python 3.12 runtime.
 
-The worker clones exact experiment/harness SHAs, validates Ray 2.56,
-Gymnasium 1.2.2, Torch `>=2.9,<3`, CUDA `>=12.8`, runs the experiment, and
-requires verified B2 durability before reporting success. Exact runtime
-versions are included in the result.
+The worker clones exact experiment and harness SHAs. It uses uv to sync
+the experiment's locked `jax-cuda` group in a separate Python 3.13 environment.
+Include `rl-harness[storage]` and the CUDA 13 JAX wheels in the lock. The
+worker runs a compiled GPU probe, trains with the same interpreter, and
+requires verified B2 uploads of metrics and final checkpoint state and metadata.
 
 ## Deployment modes
 
@@ -20,7 +21,7 @@ Both modes enforce `workers.min=0` and a five-second idle timeout. The maximum
 worker count is a concurrency/spend ceiling, not an idle reservation.
 Worker placement prefers the 24 GB `ADA_24` pool (RTX 4090 class), then falls
 back to `AMPERE_24` (L4/A5000/RTX 3090 class). The experiment's
-`--hardware cuda4090` option describes a one-GPU Ray layout; it does not pin an
+`--hardware cuda4090` option describes a one-GPU JAX profile; it does not pin an
 exact provider GPU model.
 
 The deployment configuration is part of the Flash artifact. Changing the
@@ -29,6 +30,7 @@ whose verified worker policy differs from the desired mode.
 
 ## Prerequisites
 
+Configure `FlashConfig.EXPERIMENT_REPO_URL` for the experiment fork.
 Set `RUNPOD_API_KEY`, `GH_TOKEN`, and the four required `B2_*` credentials.
 Flash currently injects its RunPod key into its managed sentinel runtime; job
 input never contains credentials. Git and B2 credentials are endpoint
@@ -65,8 +67,8 @@ uv run --group flash python -m devops.flash.provision deploy \
   --max-workers 1 --dry-run
 ```
 
-Repeat with `--yes` instead of `--dry-run`. Deployment stages only `worker.py`
-and the shared experiment handler, builds the dependency artifact, and verifies
+Repeat with `--yes` instead of `--dry-run`. Deployment stages the worker,
+shared experiment handler and JAX probe, builds the dependency artifact, and verifies
 the resulting endpoint uses `runpod/flash`, FlashBoot, `workers.min=0`, and the
 requested worker maximum.
 
@@ -78,7 +80,7 @@ uv run --group flash python -m devops.flash.provision up \
   --experiment-ref EXPERIMENT_SHA \
   --library-ref HARNESS_SHA \
   --run-name RUN_NAME \
-  --run "rl-harness experiments.study.condition.experiment --smoke --upload-artifacts --run-id RUN_NAME" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --upload-artifacts --run-id RUN_NAME" \
   --max-age 0.5 --queue-timeout 20 \
   --progress-interval 30 --no-progress-timeout 10 \
   --max-price 1.25 --max-estimated-cost 0.75 \
@@ -124,6 +126,4 @@ uv run --group flash python -m devops.flash.provision destroy ENDPOINT_ID --yes
 ```
 
 Deleting a Flash app alone did not delete its Serverless endpoint during live
-testing; always run `destroy` first. Provider billing can post later. The
-image-backed backend remains available when an exact Torch/CUDA image is more
-important than cold-start speed.
+testing; always run `destroy` first. Provider billing can post later.

@@ -4,16 +4,11 @@ from __future__ import annotations
 
 import argparse
 import importlib
-import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
-
-# Ray inspects this at import time, so set it before loading an experiment that
-# imports RLlib. Workers should use the already-synchronized project runtime.
-os.environ.setdefault("RAY_ENABLE_UV_RUN_RUNTIME_ENV", "0")
 
 from harness.artifacts import (
     finish_run_manifest,
@@ -21,7 +16,7 @@ from harness.artifacts import (
     start_run_manifest,
 )
 from harness.context import DEFAULT_SEED, RunContext, new_run_id
-from harness.hardware import PROFILES, HardwareProfile, detect_profile
+from harness.hardware import PROFILES, HardwareProfile, detect_profile, preflight_jax
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +157,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
+        "--runtime",
+        choices=("jax",),
+        default="jax",
+        help="preflight JAX on the selected device before recipe import",
+    )
+    parser.add_argument(
         "--smoke",
         action="store_true",
         help="request the experiment's minimal wiring-check budget",
@@ -207,6 +208,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--publish-smoke requires --smoke")
     if args.publish_smoke and args.upload_artifacts is False:
         parser.error("--publish-smoke cannot be combined with --no-upload-artifacts")
+
+    import jax
+
+    device = preflight_jax(args.hardware_profile)
+    profile = args.hardware_profile
+    if profile == "auto":
+        profile = "cuda4090" if device.platform == "gpu" else "cpu"
+    with jax.default_device(device):
+        return _run(args, profile)
+
+
+def _run(args: argparse.Namespace, profile: str) -> int:
     experiment = load_experiment(args.experiment)
     context = make_run_context(
         experiment,
@@ -217,7 +230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         resume_from=args.resume_from,
         results_dir=args.results_dir,
         artifacts_dir=args.artifacts_dir,
-        hardware_profile=args.hardware_profile,
+        hardware_profile=profile,
     )
     upload_artifacts = (
         True
@@ -228,6 +241,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         experiment,
         context,
         runtime_overrides={
+            "runtime": args.runtime,
             "hardware_profile": args.hardware_profile,
             "seed": args.seed,
             "smoke": args.smoke,

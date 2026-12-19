@@ -1,14 +1,11 @@
 import json
 import os
 import multiprocessing
-import shlex
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
 import pytest
 
@@ -35,7 +32,6 @@ from devops.vast.self_destruct import (
     required_durability_completed,
 )
 from devops.vast.vast_client import VastClient, VastClientError
-from harness.hardware import available_cpus, ensure_ray_initialized
 
 
 def _offer(**overrides):
@@ -266,7 +262,6 @@ def test_bootstrap_environment_carries_runtime_safeguards():
 
     assert env["VAST_UV_SYNC_TIMEOUT_S"] == "900"
     assert env["VAST_UV_SYNC_STALL_S"] == "480"
-    assert env["RAY_ENABLE_UV_RUN_RUNTIME_ENV"] == "0"
     assert env["VAST_EXPERIMENT_REPO_URL"] == cfg.EXPERIMENT_REPO_URL
     assert env["VAST_LIBRARY_REPO_URL"] == cfg.LIBRARY_REPO_URL
     assert env["VAST_LIBRARY_GIT_REF"] == cfg.LIBRARY_DEFAULT_REF
@@ -361,6 +356,7 @@ def test_self_destruct_refuses_to_rent_without_a_github_token(monkeypatch, capsy
 def test_run_defaults_to_durable_teardown_without_explicit_self_destruct(
     monkeypatch, capsys
 ):
+    monkeypatch.setattr("devops.vast.provision.b2_env_for_remote", lambda: {"B2_BUCKET": "bucket"})
     monkeypatch.setattr("devops.vast.provision.resolve_github_token", lambda args: None)
 
     assert (
@@ -623,21 +619,19 @@ def test_uv_sync_groups_reject_names_unsafe_for_the_remote_shell(group):
 @pytest.mark.parametrize(
     ("groups", "expected"),
     [
-        (None, "uv sync"),
-        ("", "uv sync"),
-        ("jax-cuda", "uv sync --group jax-cuda"),
-        ("jax-cuda,dev", "uv sync --group jax-cuda --group dev"),
+        (None, "uv sync --locked"),
+        ("", "uv sync --locked"),
+        ("jax-cuda", "uv sync --locked --group jax-cuda"),
+        ("jax-cuda,dev", "uv sync --locked --group jax-cuda --group dev"),
     ],
 )
 def test_bootstrap_turns_uv_groups_into_group_flags(groups, expected):
     bootstrap = (
         Path(__file__).resolve().parents[1] / "devops" / "vast" / "bootstrap.sh"
     ).read_text()
-    assert 'uv sync "${UV_SYNC_ARGS[@]}" > >(tee -a "$UV_LOG") 2>&1 &' in bootstrap
+    assert 'uv sync "${UV_SYNC_ARGS[@]}" > "$UV_LOG" 2>&1 &' in bootstrap
     assert 'fail "uv sync ${UV_SYNC_ARGS[*]} failed (exit $sync_rc)"' in bootstrap
-    snippet = "UV_SYNC_ARGS=()" + bootstrap.split("UV_SYNC_ARGS=()", 1)[1].split(
-        "log ", 1
-    )[0]
+    snippet = bootstrap[bootstrap.index("UV_SYNC_ARGS="):].split("log ", 1)[0]
     env = {"PATH": os.environ["PATH"]}
     if groups is not None:
         env["VAST_UV_SYNC_GROUPS"] = groups
@@ -745,7 +739,8 @@ def test_multi_box_readiness_is_concurrent(tmp_path, monkeypatch):
     assert max_active == 2
 
 
-def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stale_lock", [False, True])
+def test_unready_host_replacement_depends_on_failure(tmp_path, monkeypatch, stale_lock):
     monkeypatch.setattr("devops.vast.provision.remote_ref_sha", lambda *a, **kw: "a" * 40)
     created = []
     destroyed = []
@@ -789,14 +784,29 @@ def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
         QUARANTINE_PATH=tmp_path / "quarantine.json",
     )
 
-    def ready_only_second(host, port, identity, cfg, log, **kwargs):
-        return host == "host-202"
+    run = subprocess.run
+
+    def ssh(command, **kwargs):
+        if command[0] != "ssh":
+            return run(command, **kwargs)
+        if command[-1] == "cat /root/.vast_bootstrap_failed":
+            reason = "LOCK_MISMATCH: stale lock" if stale_lock else "uv sync stalled"
+            return SimpleNamespace(returncode=0, stdout=reason)
+        failed = command[-1] == "test -f /root/.vast_bootstrap_failed"
+        return SimpleNamespace(returncode=int(failed and "root@host-202" in command))
 
     monkeypatch.setattr("devops.vast.vast_client.VastClient", FakeClient)
     monkeypatch.setattr("devops.vast.provision.check_local_ssh", lambda cfg: None)
-    monkeypatch.setattr("devops.vast.provision.wait_for_ready_ssh", ready_only_second)
+    monkeypatch.setattr("devops.vast.provision.subprocess.run", ssh)
     monkeypatch.setattr("devops.vast.terminals.write_ssh_config", lambda *args: None)
 
+    if stale_lock:
+        assert cmd_up(_up_args(count=1), cfg) == 1
+        assert created == [(1, 201)]
+        assert destroyed == [201]
+        assert not load_state(cfg)["instances"]
+        assert active_exclusions(cfg) == (set(), set())
+        return
     assert cmd_up(_up_args(count=1), cfg) == 0
     assert created == [(1, 201), (2, 202)]
     assert destroyed == [201]
@@ -807,46 +817,9 @@ def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
     assert "10.0.0.1" in ips
 
 
-def test_available_cpus_uses_smallest_host_affinity_and_cgroup_limit():
-    values = {
-        "/sys/fs/cgroup/cpu.max": "1150000 100000",
-    }
-
-    def fake_read_text(path: Path, *args, **kwargs):
-        try:
-            return values[str(path)]
-        except KeyError as exc:
-            raise FileNotFoundError(path) from exc
-
-    with (
-        patch("harness.hardware.os.cpu_count", return_value=128),
-        patch(
-            "harness.hardware.os.sched_getaffinity",
-            return_value=set(range(64)),
-            create=True,
-        ),
-        patch.object(Path, "read_text", autospec=True, side_effect=fake_read_text),
-    ):
-        assert available_cpus() == pytest.approx(11.5)
-
-
-def test_ray_cpu_pool_is_capped_to_container_quota():
-    fake_ray = SimpleNamespace(is_initialized=Mock(return_value=False), init=Mock())
-
-    with (
-        patch.dict("sys.modules", {"ray": fake_ray}),
-        patch("harness.hardware.available_cpus", return_value=11.5),
-    ):
-        ensure_ray_initialized()
-
-    fake_ray.init.assert_called_once_with(
-        num_cpus=11,
-        runtime_env={"py_executable": shlex.quote(sys.executable)},
-    )
-
-
-def test_self_destruct_stages_only_compact_experiment_results(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("remote_exists", [False, True])
+def test_self_destruct_publishes_only_compact_results_to_launch_branch(
+    tmp_path, monkeypatch, remote_exists
 ):
     results_file = (
         tmp_path
@@ -871,38 +844,51 @@ def test_self_destruct_stages_only_compact_experiment_results(
     artifacts_file.parent.mkdir(parents=True)
     artifacts_file.write_text("blob")
 
-    calls = []
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout
 
-    def fake_run(args, cwd=None):
-        calls.append((args, cwd))
-        if args[:3] == ["git", "diff", "--cached"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="")
-        if args[:3] == ["git", "fetch", "origin"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="missing")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        "devops.vast.self_destruct._run",
-        fake_run,
-    )
+    # The temporary repository also runs on CI hosts without a Git identity.
+    for role in ("AUTHOR", "COMMITTER"):
+        monkeypatch.setenv(f"GIT_{role}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.com")
+    git("init")
+    archived = results_file.with_name("old.json")
+    archived.write_text("{}")
+    git("add", "--", archived.relative_to(tmp_path).as_posix())
+    git("commit", "-m", "previous result")
+    git("init", "--bare", "origin.git")
+    git("remote", "add", "origin", str(tmp_path / "origin.git"))
+    branch = "cursor/test-branch"
+    if remote_exists:
+        # Another worker published a different run after this one launched.
+        other = results_file.with_name("other.json")
+        other.write_text("{}")
+        git("add", "--", other.relative_to(tmp_path).as_posix())
+        git("commit", "-m", "other result")
+        git("push", "origin", f"HEAD:refs/heads/{branch}")
+        git("switch", "--detach", "HEAD^")
+    assert collect_compact_result_paths(tmp_path) == [results_file]
+    archived.write_text("updated")
+    if remote_exists:
+        unrelated = tmp_path / "local.py"
+        unrelated.write_text("local = True")
+        git("add", "--", "local.py")
 
     assert push_results(
-        branch="cursor/test-branch",
-        run_name="test",
-        instance_id="1",
-        repo=tmp_path,
+        branch=branch, run_name="test", instance_id="1", repo=tmp_path, attempts=1,
     )
-    assert [
-        "git",
-        "add",
-        "--",
-        "experiments/study/condition/results/run-1/summary.json",
-    ] in [call[0] for call in calls]
-    assert not any(
-        "artifacts" in (call[0][-1] if call[0] else "")
-        for call in calls
-        if call[0][:2] == ["git", "add"]
+    published = git("--git-dir=origin.git", "ls-tree", "-r", "--name-only", branch)
+    expected = [archived, results_file]
+    if remote_exists:
+        expected.append(other)
+    assert published.splitlines() == sorted(
+        path.relative_to(tmp_path).as_posix() for path in expected
     )
+    if remote_exists:
+        assert git("diff", "--cached", "--name-only").splitlines() == ["local.py"]
+    assert git("worktree", "list", "--porcelain").count("worktree ") == 1
 
 
 def test_compact_result_collection_excludes_gitignored_b2_indexes(tmp_path):
@@ -931,6 +917,7 @@ def test_compact_result_collection_excludes_gitignored_b2_indexes(tmp_path):
 
 
 def test_compact_result_collection_excludes_ephemeral_smoke_outputs(tmp_path):
+    subprocess.run(["git", "init"], cwd=tmp_path, check=True, capture_output=True)
     durable = (
         tmp_path
         / "experiments"
@@ -956,49 +943,6 @@ def test_compact_result_collection_excludes_ephemeral_smoke_outputs(tmp_path):
     ephemeral.write_text("{}")
 
     assert collect_compact_result_paths(tmp_path) == [durable]
-
-
-def test_self_destruct_pushes_to_launch_branch_with_merge_not_rebase(
-    tmp_path, monkeypatch
-):
-    results_file = (
-        tmp_path
-        / "experiments"
-        / "study"
-        / "condition"
-        / "results"
-        / "run-1"
-        / "summary.json"
-    )
-    results_file.parent.mkdir(parents=True)
-    results_file.write_text("{}")
-
-    calls = []
-
-    def fake_run(args, cwd=None):
-        calls.append((args, cwd))
-        if args[:3] == ["git", "diff", "--cached"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="")
-        if args[:3] == ["git", "fetch", "origin"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="missing")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        "devops.vast.self_destruct._run",
-        fake_run,
-    )
-
-    assert push_results(
-        branch="cursor/test-branch",
-        run_name="test",
-        instance_id="1",
-        repo=tmp_path,
-    )
-    assert (
-        ["git", "push", "origin", "HEAD:refs/heads/cursor/test-branch"],
-        tmp_path,
-    ) in calls
-    assert not any(call[0][:2] == ["git", "rebase"] for call in calls)
 
 
 def test_failed_results_push_preserves_box_for_recovery(tmp_path, monkeypatch):
@@ -1160,8 +1104,11 @@ def test_self_destruct_defaults_to_experiment_repo_env(tmp_path, monkeypatch):
     (repo / "pyproject.toml").write_text("")
     calls = []
 
-    def fake_run(args, cwd=None):
+    def fake_run(args, cwd=None, **kwargs):
         calls.append(cwd)
+        if args[:2] == ["git", "status"]:
+            path = results_file.relative_to(repo).as_posix()
+            return SimpleNamespace(returncode=0, stdout=f"?? {path}\0", stderr="")
         if args[:3] == ["git", "diff", "--cached"]:
             return SimpleNamespace(returncode=1, stdout="", stderr="")
         if args[:3] == ["git", "fetch", "origin"]:
@@ -1310,8 +1257,10 @@ def _record_instance_worker(state_path: str, instance_id: int) -> None:
 def test_concurrent_record_instance_from_processes(tmp_path):
     cfg = VastConfig(STATE_PATH=tmp_path / "state.json")
     state_path = str(cfg.STATE_PATH)
+    # Forking after JAX has started worker threads can deadlock the child.
+    ctx = multiprocessing.get_context("spawn")
     workers = [
-        multiprocessing.Process(
+        ctx.Process(
             target=_record_instance_worker,
             args=(state_path, instance_id),
         )

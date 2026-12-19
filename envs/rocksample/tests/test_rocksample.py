@@ -356,13 +356,15 @@ def test_diagnostics_control_hidden_quality_info():
 
 def test_truncation_requires_reset():
     env = RockSampleEnv({"episode_length": 2})
-    env.reset(seed=5)
-    _, _, terminated, truncated, _ = env.step(check_action(0))
-    assert not terminated and not truncated
-    _, _, terminated, truncated, _ = env.step(check_action(0))
-    assert not terminated and truncated
-    with pytest.raises(RuntimeError, match="reset"):
-        env.step(check_action(0))
+    for seed in (5, None):
+        observation, _ = env.reset(seed=seed)
+        assert env.observation_space.contains(observation)
+        _, _, terminated, truncated, _ = env.step(check_action(0))
+        assert not terminated and not truncated
+        _, _, terminated, truncated, _ = env.step(check_action(0))
+        assert not terminated and truncated
+        with pytest.raises(RuntimeError, match="reset"):
+            env.step(check_action(0))
 
 
 @pytest.mark.parametrize(
@@ -375,34 +377,6 @@ def test_truncation_requires_reset():
 )
 def test_environment_passes_gymnasium_checker(config):
     check_env(RockSampleEnv(config), skip_render_check=True)
-
-
-def test_rllib_env_runner_integration():
-    from ray.rllib.algorithms.ppo import PPOConfig
-    from ray.rllib.env.single_agent_env_runner import SingleAgentEnvRunner
-
-    config = (
-        PPOConfig()
-        .environment(
-            RockSampleEnv,
-            env_config={"episode_length": 2},
-        )
-        .env_runners(num_env_runners=0, rollout_fragment_length=16)
-        .rl_module(model_config={"fcnet_hiddens": [8]})
-    )
-    runner = SingleAgentEnvRunner(config=config)
-    try:
-        episodes = runner.sample(num_episodes=2, random_actions=True)
-        assert len(episodes) == 2
-        assert all(
-            episode.observations[0].shape == (31,)
-            for episode in episodes
-        )
-        assert all(len(episode) == 2 for episode in episodes)
-        assert all(episode.is_truncated for episode in episodes)
-        assert all(not episode.is_terminated for episode in episodes)
-    finally:
-        runner.stop()
 
 
 def test_action_helpers_follow_documented_order():

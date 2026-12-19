@@ -292,14 +292,13 @@ An experiment selects:
 - diagnostic configuration;
 - episode length, optional first-episode desynchronization, and seed.
 
-`HMMEnv` constructs and owns the task instance. Config values passed through
-RLlib should remain primitive and serializable. Avoid lambdas, live component
+`HMMEnv` constructs and owns the task instance. Config values recorded in
+run metadata should remain primitive and serializable. Avoid lambdas, live component
 instances, global arm registries, and hidden experiment schemas.
 
 MESS3 experiments may override `control_model` dynamics with a nested list:
 `{"transition_matrix": [[...], [...], [...] ]}`. The factory also accepts a
-NumPy array for direct Python use, but arrays should not be placed in RLlib
-configuration or resolved recipes because they are not JSON-native.
+NumPy array for direct Python use, but arrays should not be placed in resolved recipes because they are not JSON-native.
 
 With multiple vector environments, equal fixed horizons make every environment
 truncate on the same sampler step. Set `randomize_first_episode_length` to
@@ -366,7 +365,7 @@ and the requested and executed actions.
 - Keep one transition event only where timing clarity requires it.
 - Fuse task calculations that share intermediates, such as tilted transitions
   and transition KL.
-- Benchmark end-to-end RLlib sampling before adding lower-level complexity.
+- Benchmark end-to-end sampling before adding lower-level complexity.
 
 ## Factored composition
 
@@ -374,7 +373,7 @@ and the requested and executed actions.
 `HMMModel` from a Cartesian product of factors. It supports deterministic
 sub-token composition and optional directed parent-to-child transition
 couplings. `envs.hmm.factored_model` accepts import-path factor specifications
-for RLlib configuration. Neither changes the task or environment contracts.
+for serializable configuration. Neither changes the task or environment contracts.
 See `docs/factored_hmms.md` for coupling semantics and analysis guidance.
 
 ## Edge-emitting models

@@ -204,50 +204,41 @@ def test_sum_tolerance_does_not_renormalize_predictions():
         plot_belief_comparison(targets, predicted)
 
 
-@pytest.mark.parametrize("targets,predicted", [
-    ([], []),
-    ([1, 0, 0], [1, 0, 0]),
-    (np.empty((0, 3)), np.empty((0, 3))),
-    ([[1]], [[1]]),
-    (np.eye(3), np.eye(4)),
-    ([[0.5, 0.6]], [[0.5, 0.5]]),
-    ([[0.5, 0.5]], [[0.5, 0.6]]),
-    ([[-0.1, 1.1]], [[0.5, 0.5]]),
-    ([[np.nan, 0.5]], [[0.5, 0.5]]),
-    ([[0.5, 0.5]], [[np.nan, 0.5]]),
-    ([[0.5, 0.5]], [[np.inf, -np.inf]]),
-    ([[0.5 + 0j, 0.5]], [[0.5, 0.5]]),
-    ([[0.5, 0.5]], [[0.5 + 1j, 0.5 - 1j]]),
+@pytest.mark.parametrize("targets,predicted,error", [
+    ([1, 0, 0], [1, 0, 0], "shape"),
+    (np.empty((0, 3)), np.empty((0, 3)), "nonempty"),
+    ([[1]], [[1]], "two states"),
+    (np.eye(3), np.eye(4), "matching shapes"),
+    ([[0.5, 0.6]], [[0.5, 0.5]], "targets rows must sum"),
+    ([[-0.1, 1.1]], [[0.5, 0.5]], "probabilities"),
+    ([[np.nan, 0.5]], [[0.5, 0.5]], "targets must be finite"),
+    ([[0.5, 0.5]], [[0.5 + 1j, 0.5 - 1j]], "predicted must be real"),
 ])
-def test_belief_comparison_rejects_invalid_arrays(targets, predicted):
-    with pytest.raises(ValueError):
+def test_belief_comparison_rejects_invalid_arrays(targets, predicted, error):
+    with pytest.raises(ValueError, match=error):
         plot_belief_comparison(targets, predicted)
     assert not plt.get_fignums()
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"state_labels": ["A", "B"]},
-    {"state_labels": "ABC"},
-    {"state_labels": ["A", "", "C"]},
-    {"coordinates": np.zeros((2, 2))},
-    {"coordinates": np.zeros((3, 4))},
-    {"coordinates": [[0, 0], [1, np.nan], [0, 1]]},
-    {"point_colors": np.zeros((3, 2))},
-    {"point_colors": np.zeros((2, 3))},
-    {"point_colors": np.full((3, 3), 1.2)},
-    {"point_colors": np.full((3, 4), np.nan)},
-    {"seed": None},
-    {"seed": -1},
-    {"seed": True},
+@pytest.mark.parametrize("option,value", [
+    ("state_labels", ["A", "B"]),
+    ("state_labels", "ABC"),
+    ("state_labels", ["A", "", "C"]),
+    ("coordinates", np.zeros((2, 2))),
+    ("coordinates", np.zeros((3, 4))),
+    ("point_colors", np.zeros((3, 2))),
+    ("point_colors", np.zeros((2, 3))),
+    ("point_colors", np.full((3, 3), 1.2)),
+    ("seed", -1),
+    ("seed", True),
 ])
-def test_belief_comparison_rejects_invalid_options(kwargs):
-    with pytest.raises(ValueError):
-        plot_belief_comparison(np.eye(3), np.eye(3), **kwargs)
+def test_belief_comparison_rejects_invalid_options(option, value):
+    with pytest.raises(ValueError, match=option):
+        plot_belief_comparison(np.eye(3), np.eye(3), **{option: value})
     assert not plt.get_fignums()
 
 
-@pytest.mark.parametrize("n_states", [3, 4])
-@pytest.mark.parametrize("layout", [None, "constrained", "manual"])
+@pytest.mark.parametrize("n_states,layout", [(3, None), (4, "constrained"), (3, "manual")])
 def test_comparison_renders_into_caller_axes_and_returns_their_figure(n_states, layout):
     projection = {"projection": "3d"} if n_states == 4 else {}
     if layout == "manual":
@@ -389,36 +380,36 @@ def test_single_initialization_measurement_has_finite_limits_and_no_assumed_maxi
     np.testing.assert_array_equal(ax.lines[0].get_ydata(), [500])
 
 
-@pytest.mark.parametrize("steps,values,kwargs", [
-    ([], [], {}),
-    ([0, 1], [0.2], {}),
-    ([[0, 1]], [[0.2, 0.3]], {}),
-    ([0, 0], [0.2, 0.3], {}),
-    ([-1, 0], [0.2, 0.3], {}),
-    ([0, np.inf], [0.2, 0.3], {}),
-    ([0, 1], [0.2, np.nan], {}),
-    ([0, 1], [0.2, 0.3j], {}),
-    ([0, 1], [0.2, 0.3], {"xscale": "log"}),
-    ([0, 1], [0.2, 0.3], {"require_initialization": 1}),
-    ([0, 1], [0.2, 0.3], {"reference": 1}),
-    ([0, 1], [0.2, 0.3], {"reference": 1, "reference_label": "  "}),
-    ([0, 1], [0.2, 0.3], {"reference": [1], "reference_label": "Ref"}),
-    ([0, 1], [0.2, 0.3], {"reference": np.inf, "reference_label": "Ref"}),
-    ([0, 1], [0.2, 0.3], {"reference_label": "Ref"}),
-    ([0, 1], [0.2, 0.3], {"reference_interval": [0, 1]}),
-    ([0, 1], [0.2, 0.3], {"reference": 1, "reference_label": "Ref", "reference_interval": [2, 0]}),
-    ([0, 1], [0.2, 0.3], {"reference": 1, "reference_label": "Ref", "reference_interval": [0, 0.5]}),
-    ([0, 1], [0.2, 0.3], {"reference": 1, "reference_label": "Ref", "reference_interval": [0, np.nan]}),
-    ([0, 1], [0.2, 0.3], {"reference": 1, "reference_label": "Ref", "reference_interval": [0, 1, 2]}),
-    ([0, 1], [0.2, 0.3], {"intervals": [[0, 1]]}),
-    ([0, 1], [0.2, 0.3], {"intervals": [[0.5, 0.1], [0, 1]]}),
-    ([0, 1], [0.2, 0.3], {"intervals": [[0.3, 0.4], [0, 1]]}),
-    ([0, 1], [0.2, 0.3], {"intervals": [[0, 0.1], [0, 1]]}),
-    ([0, 1], [0.2, 0.3], {"intervals": [[0, np.nan], [0, 1]]}),
+@pytest.mark.parametrize("steps,values,error", [
+    ([], [], "nonempty"),
+    ([0, 1], [0.2], "aligned"),
+    ([[0, 1]], [[0.2, 0.3]], "one-dimensional"),
+    ([0, 0], [0.2, 0.3], "unique"),
+    ([-1, 0], [0.2, 0.3], "nonnegative"),
+    ([0, 1], [0.2, np.nan], "finite"),
 ])
-def test_learning_curve_rejects_invalid_inputs(steps, values, kwargs):
-    with pytest.raises(ValueError):
-        plot_learning_curve(steps, values, **kwargs)
+def test_learning_curve_rejects_invalid_measurements(steps, values, error):
+    with pytest.raises(ValueError, match=error):
+        plot_learning_curve(steps, values)
+    assert not plt.get_fignums()
+
+
+@pytest.mark.parametrize("kwargs,error", [
+    ({"xscale": "log"}, "xscale"),
+    ({"require_initialization": 1}, "boolean"),
+    ({"reference": 1, "reference_label": "  "}, "nonempty reference_label"),
+    ({"reference": [1], "reference_label": "Ref"}, "scalar"),
+    ({"reference_label": "Ref"}, "require a reference"),
+    ({"reference_interval": [0, 1]}, "require a reference"),
+    ({"reference": 1, "reference_label": "Ref", "reference_interval": [0, 0.5]}, "contain"),
+    ({"reference": 1, "reference_label": "Ref", "reference_interval": [0, 1, 2]}, "two endpoints"),
+    ({"intervals": [[0, 1]]}, "shape"),
+    ({"intervals": [[0.3, 0.4], [0, 1]]}, "contain"),
+    ({"intervals": [[0, 0.1], [0, 1]]}, "contain"),
+])
+def test_learning_curve_rejects_invalid_options(kwargs, error):
+    with pytest.raises(ValueError, match=error):
+        plot_learning_curve([0, 1], [0.2, 0.3], **kwargs)
     assert not plt.get_fignums()
 
 

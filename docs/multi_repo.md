@@ -38,8 +38,41 @@ Experiment repos declare an editable path dependency:
 rl-harness = { path = "../rl-harness", editable = true }
 ```
 
-Until the API stabilizes, everyone tracks library `main` (pull often). Run
-manifests record the library commit SHA (and package version later).
+## Choosing a harness revision
+
+Use `main` or a feature branch for development. For a repeatable run, pin
+both repositories. The editable dependency loads the sibling checkout, so
+`uv.lock` alone cannot select a harness commit. Run manifests record both
+commits, dirty flags and the installed library version. Commit local changes
+before recording a run you intend to reproduce.
+
+Use a separate pair of sibling checkouts for historical studies. Select
+the exact recorded revisions when available. The last combined JAX and
+RLlib stack is tagged `legacy-rllib` in the library, starter and research
+repos. From a clean research checkout with the historical dependency group:
+
+```bash
+git fetch origin tag legacy-rllib
+git -C ../rl-harness fetch origin tag legacy-rllib
+git switch --detach legacy-rllib
+git -C ../rl-harness switch --detach legacy-rllib
+uv sync --locked --group legacy
+uv run --locked --group legacy rl-harness MODULE --runtime legacy --smoke --hardware cpu --no-upload-artifacts
+```
+
+Replace `MODULE` with a historical recipe. For other checkouts follow
+the installation instructions at the selected experiment revision. For
+remote reproduction use its launcher and pass the library commit from
+`git -C ../rl-harness rev-parse 'legacy-rllib^{commit}'` to `--library-commit`.
+
+## Releases
+
+Commit freely between releases. During 0.x, bump the minor version for a
+new runtime or breaking API change and the patch version for compatible
+fixes. Update the package version in `pyproject.toml` and run `uv lock` in
+the harness and each adopting experiment repo. Once the release revision
+lands on `main`, create an annotated `vX.Y.Z` tag on that commit. Keep
+published tags fixed so prior studies retain their reference point.
 
 ## Who commits where
 

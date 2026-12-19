@@ -9,7 +9,7 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from importlib import metadata
@@ -89,14 +89,19 @@ def _library_package_info() -> dict[str, Any]:
 
 def _framework_versions() -> dict[str, str | None]:
     versions: dict[str, str | None] = {"python": platform.python_version()}
-    for distribution in ("ray", "torch", "gymnasium", "numpy", "rl-harness"):
+    for distribution in (
+        "jax", "jaxlib", "optax", "gymnasium", "numpy", "rl-harness"
+    ):
         try:
             versions[distribution] = metadata.version(distribution)
         except metadata.PackageNotFoundError:
             versions[distribution] = None
     return versions
 
+
 def _hardware_summary(context: RunContext) -> dict[str, Any]:
+    import jax
+
     summary: dict[str, Any] = {
         "platform": platform.platform(),
         "machine": platform.machine(),
@@ -108,16 +113,12 @@ def _hardware_summary(context: RunContext) -> dict[str, Any]:
             if is_dataclass(context.hardware)
             else str(context.hardware)
         )
-    try:
-        import torch
-
-        summary["cuda_available"] = torch.cuda.is_available()
-        summary["mps_available"] = torch.backends.mps.is_available()
-        if torch.cuda.is_available():
-            summary["cuda_device_count"] = torch.cuda.device_count()
-            summary["cuda_device_name"] = torch.cuda.get_device_name(0)
-    except (ImportError, RuntimeError):
-        pass
+    device = jax.config.jax_default_device or jax.local_devices()[0]
+    summary["jax_backend"] = device.platform
+    summary["jax_device"] = device.device_kind
+    summary["jax_device_id"] = device.id
+    summary["jax_enable_x64"] = jax.config.jax_enable_x64
+    summary["jax_default_matmul_precision"] = jax.config.jax_default_matmul_precision
     return summary
 
 
@@ -177,10 +178,6 @@ class RunArtifacts:
     def checkpoints_dir(self) -> Path:
         return self.artifacts_dir / "checkpoints"
 
-    @property
-    def tune_dir(self) -> Path:
-        return self.artifacts_dir / "tune"
-
     def prepare(self) -> None:
         if self.results_dir == self.artifacts_dir:
             raise ValueError("result and artifact directories must be distinct")
@@ -189,13 +186,15 @@ class RunArtifacts:
 
     def append_result(self, result: Mapping[str, Any]) -> None:
         """Append flattened scalar metrics under ignored artifacts/."""
+        self.append_results((result,))
+
+    def append_results(self, results: Iterable[Mapping[str, Any]]) -> None:
+        """Open the metrics stream once per completed training chunk."""
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        flattened = {
-            "recorded_at": _utc_now(),
-            **flatten_scalar_metrics(result),
-        }
         with self.metrics_path.open("a") as handle:
-            handle.write(json.dumps(flattened, sort_keys=True) + "\n")
+            for result in results:
+                row = {"recorded_at": _utc_now(), **flatten_scalar_metrics(result)}
+                handle.write(json.dumps(row, sort_keys=True) + "\n")
 
     def append_jsonl(
         self,
@@ -336,7 +335,7 @@ def maybe_upload_run_artifacts(
             "Set B2_BUCKET, B2_ENDPOINT, B2_APPLICATION_KEY_ID, and "
             "B2_APPLICATION_KEY."
         )
-    from harness.runners import wait_for_pending_checkpoint_uploads
+    from harness.checkpoint_uploads import wait_for_pending_checkpoint_uploads
 
     wait_for_pending_checkpoint_uploads()
     try:

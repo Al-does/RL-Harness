@@ -6,6 +6,8 @@ import json
 import urllib.parse
 import urllib.request
 
+LEGACY_POD_DIGEST = "sha256:1257ac0a0f2b57b80022849a96fa1d9a5bfffff69fabbf233b3cf45dc665fb3c"
+
 
 class ImageResolutionError(RuntimeError):
     pass

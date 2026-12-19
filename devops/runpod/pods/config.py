@@ -32,17 +32,8 @@ class RunPodConfig:
     VOLUME_MOUNT_PATH: str = "/workspace"
     MIN_CUDA: str = "13.0"
 
-    # Public image built from the adjacent Dockerfile. Keep this digest-pinned:
-    # it bakes CUDA, torch, Ray/RLlib, Gymnasium, B2, and MLflow dependencies.
-    IMAGE: str = (
-        "ghcr.io/al-does/rl-harness-runpod"
-        "@sha256:1257ac0a0f2b57b80022849a96fa1d9a5bfffff69fabbf233b3cf45dc665fb3c"
-    )
-    RAY_VERSION: str = "2.56.0"
-    TORCH_VERSION: str = "2.12.1"
-    GYMNASIUM_VERSION: str = "1.2.2"
-    BOTO3_VERSION: str = "1.43.51"
-    MLFLOW_VERSION: str = "3.14.0"
+    # Set once the JAX Pod image has a published digest.
+    IMAGE: str | None = None
 
     # Public on-demand Community price shown on RunPod's pricing page. The
     # create response is authoritative and is re-checked against --max-price.

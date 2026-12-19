@@ -19,14 +19,15 @@ Authoritative references:
 
 `up` runs **preflight before any spend**: resolve SHAs, verify both commits on
 GitHub, probe image pullability, compute a declarative resource contract, and
-reject over-capacity jobs (for example 1.8 GPU trials on a 1-GPU endpoint).
+reject jobs that exceed the one-GPU limit.
 Dry-run prints the full resource/cost plan and creates nothing.
 
 By default every launch creates a new endpoint named `rlh-serverless-*`,
 submits exactly one `/run` job, and blocks while polling through a terminal
 state. `--reuse-endpoint` and `--keep-endpoint-on-retryable-failure` allow
-safe retries without repeating a full image pull. `--fallback pods` hands off
-to the Pods backend after retryable queue/image-init/provisioning failures.
+safe retries without repeating a full image pull. `--fallback pods --pod-image "$POD_IMAGE"`
+requires a separate digest-pinned JAX Pod image and hands off to Pods after
+retryable queue, image initialization or provisioning failures.
 
 `up` owns the lifecycle: its `finally` path cancels when appropriate and deletes
 the endpoint unless explicitly retained for retry. Launcher success means
@@ -51,7 +52,7 @@ digests/commit SHAs.
 
 Placement prefers `ADA_24` (RTX 4090 class) and falls back to `AMPERE_24`
 (L4/A5000/RTX 3090 class). Both provide 24 GB; the Ampere fallback may train
-more slowly. `cuda4090` is the Ray resource-layout name, not an exact model pin.
+more slowly. `cuda4090` is the single-process GPU profile.
 
 The TTL reserves the requested queue window, a startup allowance, and the full
 execution limit. `up` cancels an `IN_QUEUE` job at `--queue-timeout` and
@@ -71,35 +72,44 @@ reserve. It is not a provider-enforced hard dollar cap. Actual endpoint billing
 can post after deletion and is collected from `GET /v2/billing/serverless`.
 
 Cancellation may kill a worker without running Python `finally` blocks.
-The harness performs a final upload, but does not automatically upload periodic
-checkpoints. Long-running experiment code must explicitly checkpoint and upload
-to B2 during execution; final smoke evidence is still validated after normal
-completion. Serverless container disk is ephemeral.
+With `--upload-artifacts`, the JAX runner queues each scheduled checkpoint for
+B2 publication during training. Choose checkpoint steps in the recipe.
+Only completed uploads survive loss of the ephemeral worker.
 
-## Publish the worker image
+## Build a JAX CUDA 13 worker
 
-The Serverless Dockerfile derives from the digest-pinned Pods image, preserving
-Python 3.13, Ray 2.56.0, Torch 2.12.1, Gymnasium 1.2.2, and CUDA 13. It adds the
-latest compatible RunPod worker SDK only inside the image.
+Use clean sibling checkouts at the two commits to be launched. Run from the
+harness root with BuildKit and the experiment fork at `../rl-experiments`.
+The experiment's Python 3.13 lock must include the editable `../rl-harness`,
+`rl-harness[storage]` for B2, and a `jax-cuda` group with `jax[cuda13]`.
+Both projects use setuptools for their editable builds.
 
 ```bash
-docker build -f devops/serverless/Dockerfile \
-  -t ghcr.io/OWNER/rl-harness-runpod-serverless:DATE .
-docker push ghcr.io/OWNER/rl-harness-runpod-serverless:DATE
-# Resolve the registry's manifest digest, then use:
-IMAGE=ghcr.io/OWNER/rl-harness-runpod-serverless@sha256:...
+EXPERIMENT_SHA=$(git -C ../rl-experiments rev-parse HEAD)
+HARNESS_SHA=$(git rev-parse HEAD)
+TAG=rlh-serverless-jax:${HARNESS_SHA:0:12}-${EXPERIMENT_SHA:0:12}
+docker buildx build --load --platform linux/amd64 \
+  --build-context experiment=../rl-experiments \
+  -f devops/serverless/Dockerfile.jax -t "$TAG" .
+docker run --rm --network none --entrypoint /opt/jax/bin/python "$TAG" \
+  -c 'from importlib.metadata import version; print(version("jax"), version("jax-cuda13-plugin"))'
 ```
 
-`--image` is required until the published GHCR package is made public in its
-package settings; GHCR packages default to private even for public repositories.
-The CLI accepts only digest-pinned references and never stores registry
-credentials in RunPod.
+The image pins Python and uv by digest. It installs the RunPod SDK, MLflow
+and B2 client separately from the experiment environment. The build mounts
+the two project manifests and the experiment lock to preinstall third-party
+wheels with `uv sync --locked --no-default-groups --group jax-cuda`.
+At startup the handler checks out the requested SHAs and syncs the editable
+projects offline against that lock. Recipe edits can reuse the same image.
+Rebuild for changed dependencies, handler code or baked execution helpers.
+The SDK dependency pins and their regeneration command live in
+`worker-requirements.txt`.
 
-The worker for this revision is published at:
-
-```text
-ghcr.io/al-does/rl-harness-runpod-serverless@sha256:6497d446f14046c581e188fbb60bea4253684b6d5a72655e9a8265967bdcfcab
-```
+For deployment, push the verified tag to a public registry, resolve its
+Linux/amd64 image manifest digest and verify anonymous pull. Set `IMAGE` to the
+resulting `ghcr.io/OWNER/rl-harness-runpod-serverless-jax@sha256:…`.
+The local build has no published JAX digest. The first GPU validation
+requires a supervised smoke job and hash-verified retrieval after cleanup.
 
 ## Configure secrets
 
@@ -123,21 +133,26 @@ available to the experiment.
 
 ## Dry run, then launch
 
-Use full 40-character commit SHAs:
+Use the public JAX image digest and full 40-character commit SHAs.
+`--experiment-repo` resolves the fork's origin. From inside the experiment
+checkout the launcher discovers it automatically. An explicit
+`--experiment-repo-url https://github.com/OWNER/REPO.git` takes precedence.
 
 ```bash
 uv run python -m devops.serverless.provision up \
-  --experiment-ref EXPERIMENT_SHA \
-  --library-ref HARNESS_SHA \
+  --experiment-repo ../rl-experiments \
+  --experiment-ref "$EXPERIMENT_SHA" \
+  --library-ref "$HARNESS_SHA" \
   --image "$IMAGE" \
   --run-name serverless-smoke \
-  --run "rl-harness experiments.study.condition.experiment --smoke --upload-artifacts --run-id serverless-smoke" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --upload-artifacts --run-id serverless-smoke" \
   --max-age 1 --queue-timeout 30 --ttl 1.75 \
   --max-price 1.25 --max-estimated-cost 2.75 \
-  --forward-b2 --self-destruct --dry-run
+  --forward-b2 --dry-run
 ```
 
-Review the full-TTL estimate. Repeat the identical command without `--dry-run`
+Check the fork URL, runtime, SHAs, image, resource plan and full-TTL estimate.
+Repeat the identical command without `--dry-run`
 and add `--yes`. The command does not detach; wait for verified completion and
 endpoint cleanup:
 
@@ -146,15 +161,22 @@ uv run python -m devops.serverless.provision up ... --yes
 ```
 
 `--self-destruct` only requests a compact results push to the results branch.
-The worker writes `serverless_result.json` before that push. It validates
-`run_manifest.json` and `remote_artifacts.json`: completion, nonempty hashed
-uploads, a checkpoint-like artifact, and positive `training_iteration` are
-mandatory. Training evidence may come from harness `progress.jsonl` or an
-uploaded Ray Tune `runtime.artifacts_dir/tune/**/result.json`; Tune evidence is
-accepted only when the artifacts directory remains inside the experiment
-checkout and the result file appears in the remote artifact manifest. It
-uploads both the remote manifest and the compact result under
-`<artifact-prefix>/metadata/`, and uploads finalized MLflow data. Any
+For jobs that request a push, Git accepts `experiments/` or a subdirectory
+outside `artifacts/`. Use a run-specific `--results-dir` because B2 uploads the
+entire selected directory.
+For other custom paths, omit `--self-destruct` and retrieve results from B2.
+The worker writes `serverless_result.json` before that push. It checks
+`run_manifest.json` and `remote_artifacts.json` for a completed GPU run,
+step and update counts matching the training budget, and hashed uploads of
+metrics and final checkpoint state and metadata. The handler reports the
+completed update count as `training_iteration`. It runs the harness's
+compiled CUDA probe in a short-lived process and restricts training to CUDA.
+The launcher requires the CUDA 13 and JAX versions, experiment lock SHA-256
+and canonical durability key. Use that key with `retrieve --manifest-key` to
+verify both artifacts and results.
+
+The worker uploads the remote manifest and compact result under
+`<artifact-prefix>/metadata/` and uploads finalized MLflow data. Any
 successful-path MLflow upload failure fails the job. Failed polling retains and
 prints only bounded, redacted provider error/output and worker ID fields before
 endpoint deletion. The worker never invokes Pod termination; endpoint cleanup

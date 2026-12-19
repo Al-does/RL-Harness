@@ -1,23 +1,17 @@
 # Backblaze B2 artifact storage
 
 Large experiment outputs live under ignored `artifacts/<run-id>/` trees:
-checkpoints, Tune trial directories, `.pt` weights, raw payloads, and logs.
+checkpoints, model snapshots, raw payloads, and logs.
 Compact findings stay in tracked `results/<run-id>/`.
 
 When B2 credentials are configured, the harness uploads the entire
 `artifacts/<run-id>/` tree at the end of a run (success or failure), records
 URIs in `results/<run-id>/`, and leaves the local files in place.
 
-Checkpoints also upload incrementally: directories saved through
-`save_algorithm_checkpoint` and Tune-managed checkpoints are pushed to the
-run's B2 prefix right after saving, so long runs keep durable checkpoints even
-if the machine dies mid-run. Uploads run on a single background worker, so
-training normally overlaps B2 network work. Tune waits for the previous upload
-at the next checkpoint boundary before it may retire that checkpoint.
-Per-checkpoint uploads write no manifests and never abort training; the
-end-of-run upload remains the backstop that records `durability_manifest.json`.
-Pass `upload=False` to opt a specific direct save out. Throwaway `--smoke` runs
-skip checkpoint upload by default.
+Use `--upload-artifacts` to overlap checkpoint uploads with training.
+The next checkpoint waits for the previous upload. Final publication retries
+incomplete uploads and records `durability_manifest.json`. See
+[recovery](#recovering-an-interrupted-jax-run) for interrupted jobs.
 
 ## What you need to do in Backblaze
 
@@ -162,7 +156,7 @@ run id:
 Example:
 
 ```text
-prod/experiments/mess3_belief_geometry_2026_07/reward_only/20260718T205806Z-1028e338/tune/PPO_.../checkpoint_000001/...
+prod/experiments/study/condition/run-id/checkpoints/step_000000491520/state.bin
 ```
 
 ## What gets recorded locally
@@ -213,9 +207,40 @@ uv run rl-harness experiments.study.condition.experiment --upload-artifacts
 uv run rl-harness experiments.study.condition.experiment --no-upload-artifacts
 ```
 
-The CLI policy applies to both incremental checkpoint uploads and the final
-artifact upload. A direct `save_algorithm_checkpoint(..., upload=True)` or
-`upload=False` overrides the policy for that save.
+## Recovering an interrupted JAX run
+
+Pass `--upload-artifacts` to publish each completed `run_jax` checkpoint
+during training. This sets `context.upload_artifacts=True`, as does
+`--smoke --publish-smoke`. Credentials alone enable only the final upload
+for ordinary JAX runs. Use a unique run ID for each attempt.
+
+One worker uploads the saved files while training continues. The next
+checkpoint waits for the previous transfer. Each actual step gets one
+directory, even when it crosses several thresholds. The worker uploads
+`metadata.json` last, after `state.bin` and any `model.bin`. The CLI's final
+upload retries failed transfers and includes files with matching remote
+sizes and SHA-256 metadata in both manifests without resending them.
+
+After an interruption, select a step with a published `metadata.json` under
+the old run prefix. Supply its full directory key within the configured
+bucket, including any `B2_PREFIX`, and a fresh local path outside the new
+run's artifact tree.
+
+```python
+from pathlib import Path
+from harness.storage.b2 import download_jax_checkpoint
+
+checkpoint = download_jax_checkpoint(
+    "prod/experiments/study/condition/old-run/checkpoints/step_000000032768",
+    Path("artifacts/recovered/old-run/step_000000032768"),
+)
+```
+
+The helper verifies the metadata's SHA-256 object header, step and declared
+payload checksums before publishing the local directory. It works before
+the final run manifests exist. Retry a failed download at the same path or
+choose an earlier complete step. Pass the returned path to `--resume-from`
+with the original seed and recipe settings. The new budget is absolute.
 
 ## Downloading a checkpoint later
 
@@ -226,8 +251,8 @@ export AWS_ACCESS_KEY_ID="$B2_APPLICATION_KEY_ID"
 export AWS_SECRET_ACCESS_KEY="$B2_APPLICATION_KEY"
 aws s3 cp \
   --endpoint-url "$B2_ENDPOINT" \
-  "s3://alex-rl-artifacts/prod/experiments/.../checkpoints/module_state_final.pt" \
-  ./module_state_final.pt
+  "s3://alex-rl-artifacts/prod/experiments/.../checkpoints/model.bin" \
+  ./model.bin
 ```
 
 Or read `remote_artifacts.json` from the tracked results folder and copy the

@@ -1,5 +1,10 @@
 # Generic RL Harness Refactor
 
+> This document records the original RLlib migration. For current runtime
+> choices use the [JAX development guide](../README.md#setup-library-development)
+> and [host loop](../harness/AGENTS.md#jax-lifecycle). Reproduce historical
+> runs with [both recorded revisions](multi_repo.md#choosing-a-harness-revision).
+
 ## Purpose
 
 Turn the current MESS3-oriented repository into a reusable RL research

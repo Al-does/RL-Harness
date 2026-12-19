@@ -15,8 +15,6 @@ Run it from either the harness or experiment checkout:
 uv run python -m devops.runpod.pods.provision ...
 ```
 
-The Vast backend remains unchanged at `devops.vast.provision`.
-
 ## Safety policy
 
 Every created Pod is:
@@ -73,33 +71,22 @@ described below.
 
 ## Image strategy
 
-The default is the public, digest-pinned
-`ghcr.io/al-does/rl-harness-runpod` image built from the adjacent `Dockerfile`.
-It starts from digest-resolved `ubuntu:24.04`; the pinned Linux PyTorch wheel
-supplies the CUDA 13 runtime libraries. The image bakes:
+Set `POD_IMAGE` to the public, digest-pinned image built from the adjacent
+`Dockerfile` with the harness root as build context. Supply it with `--image`
+for batch and interactive jobs. The CLI has no default JAX Pod digest yet.
+Configure `RunPodConfig.EXPERIMENT_REPO_URL` for the experiment fork.
 
-- Python 3.13;
-- `ray[rllib]==2.56.0` (exactly pinned);
-- `torch==2.12.1`;
-- `gymnasium==1.2.2`;
-- B2 and MLflow clients.
-
-Dependency installation precedes the runner source `COPY`, so runner edits do
-not invalidate the expensive framework layer. Experiment and harness source
-are never baked; both repositories are cloned at refs passed in environment
-variables and editable-installed with dependency resolution disabled.
+The image provides Python 3.13, uv, Git, SSH, B2 and MLflow. At startup the
+runner clones both repositories as siblings, runs
+`uv sync --locked --no-default-groups --group jax-cuda` in the experiment
+checkout, and exercises the GPU with a compiled JAX operation. For durable
+runs include `rl-harness[storage]` in the experiment lock. Use the experiment
+checkout's `.venv` for interactive work.
 
 The OCI source label links the image to this repository. GHCR must remain
 public because image pull happens before Pod environment variables exist; no
 registry credential is sent to RunPod. Public visibility exposes only the
 environment and runner—no source checkout or secret is present in the image.
-
-To validate a newly published image before changing the default, pass its
-digest:
-
-```bash
---image ghcr.io/OWNER/IMAGE@sha256:...
-```
 
 ## Dry run first
 
@@ -107,13 +94,13 @@ Dry run resolves the image digest, refs, hard cap, and public price estimate,
 but does not create a Pod:
 
 ```bash
-uv run python -m devops.runpod.pods.provision up \
+uv run python -m devops.runpod.pods.provision up --image "$POD_IMAGE" \
   --commit EXPERIMENT_COMMIT \
   --library-commit HARNESS_COMMIT \
-  --run-name token-guess-smoke \
+  --run-name jax-smoke \
   --max-age 1 \
   --max-price 0.50 \
-  --run "rl-harness experiments.mess3_token_guess_cycle_1.iqn_first_checkpoint_reproduction.experiment --smoke --upload-artifacts --run-id token-guess-smoke" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --publish-smoke --upload-artifacts --run-id jax-smoke" \
   --forward-b2 --self-destruct --dry-run
 ```
 
@@ -138,13 +125,13 @@ Pod is terminated immediately.
 Run the same command without `--dry-run` and add `--yes`:
 
 ```bash
-uv run python -m devops.runpod.pods.provision up \
+uv run python -m devops.runpod.pods.provision up --image "$POD_IMAGE" \
   --commit EXPERIMENT_COMMIT \
   --library-commit HARNESS_COMMIT \
-  --run-name token-guess-smoke \
+  --run-name jax-smoke \
   --max-age 1 \
   --max-price 0.50 \
-  --run "rl-harness experiments.mess3_token_guess_cycle_1.iqn_first_checkpoint_reproduction.experiment --smoke --upload-artifacts --run-id token-guess-smoke" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --publish-smoke --upload-artifacts --run-id jax-smoke" \
   --forward-b2 --self-destruct --yes
 ```
 
@@ -193,11 +180,11 @@ provider `terminateAfter` and the in-container watchdog; its default ceiling is
 
 ```bash
 # Validate key, refs, image, price, and hard ceiling without creating a Pod
-uv run python -m devops.runpod.pods.provision up \
+uv run python -m devops.runpod.pods.provision up --image "$POD_IMAGE" \
   --interactive --max-age 2 --max-price 0.50 --dry-run
 
 # Create it
-uv run python -m devops.runpod.pods.provision up \
+uv run python -m devops.runpod.pods.provision up --image "$POD_IMAGE" \
   --interactive --max-age 2 --max-price 0.50 --yes
 
 # Connect after the runner reports the CUDA workspace ready
