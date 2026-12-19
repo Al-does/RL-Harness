@@ -171,14 +171,16 @@ def _run_flash(
     )
 
 
-def _stage_source(destination: Path) -> str:
+def _stage_source(destination: Path | None = None) -> str:
+    """Fingerprint the worker files, optionally writing the deployment bundle."""
     sources = {
         "worker.py": _WORKER.read_bytes(),
         _STAGED_HANDLER_NAME: _HANDLER.read_bytes(),
         "jax_preflight.py": _HANDLER.with_name("jax_preflight.py").read_bytes(),
     }
-    for name, content in sources.items():
-        (destination / name).write_bytes(content)
+    if destination is not None:
+        for name, content in sources.items():
+            (destination / name).write_bytes(content)
     return hashlib.sha256(b"\0".join(sources.values())).hexdigest()
 
 
@@ -706,6 +708,7 @@ def cmd_up(args: argparse.Namespace, cfg: FlashConfig) -> int:
         app=str(endpoint.get("name") or ""),
         max_workers=max_workers,
         cfg=cfg,
+        source_digest=_stage_source(),
     )
     _require_worker_secrets(endpoint)
     runtime_digest = _runtime_digest(endpoint)
@@ -896,8 +899,7 @@ def _current_launch_endpoint(
     app: str,
     max_workers: int,
 ) -> dict[str, Any] | None:
-    with tempfile.TemporaryDirectory(prefix="rlh-flash-launch-") as raw:
-        source_digest = _stage_source(Path(raw))
+    source_digest = _stage_source()
     try:
         return _find_endpoint(
             ServerlessClient(),

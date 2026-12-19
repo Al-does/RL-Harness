@@ -257,7 +257,7 @@ def test_flash_stages_handler_under_harness_specific_module_name(tmp_path):
     probe = (root / "devops" / "serverless" / "jax_preflight.py").read_bytes()
     assert (tmp_path / "jax_preflight.py").read_bytes() == probe
     expected = hashlib.sha256(b"\0".join((worker, handler, probe))).hexdigest()
-    assert digest == expected
+    assert digest == _stage_source() == expected
 
 
 def test_flash_loads_helpers_from_checkout_without_mutating_path(
