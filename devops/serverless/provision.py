@@ -26,12 +26,12 @@ from devops.runpod.execution.phases import (
 from devops.runpod.execution.preflight import PreflightError, run_preflight
 from devops.runpod.execution.progress import classify_provider_status, emit_phase
 from devops.runpod.execution.resources_plan import print_resource_cost_plan
-from harness.resources import parse_hardware_from_argv
 from harness.storage.b2 import b2_env_for_remote
 
 from .client import ServerlessClient, ServerlessClientError, resolve_api_key
 from .config import CONFIG, LEGACY_IMAGE_DIGEST, ServerlessConfig
 from .handler import requested_runtime
+from .jax_preflight import parse_jax_options
 from .redaction import redact_metadata, redact_sensitive, sensitive_values
 from .retrieve import load_manifest, retrieve_manifest_artifacts
 
@@ -658,9 +658,7 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         if runtime == "jax":
             if image_digest == LEGACY_IMAGE_DIGEST:
                 raise ValueError("--runtime jax requires a JAX worker image digest")
-            profile, _ = parse_hardware_from_argv(run_argv, default_profile="cuda4090")
-            if profile != "cuda4090":
-                raise ValueError("Serverless JAX requires --hardware cuda4090 or auto")
+            parse_jax_options(run_argv[1:])
         target = resolve_target(
             args.experiment_repo_url,
             experiment_checkout(args.experiment_repo),

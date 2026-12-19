@@ -685,9 +685,14 @@ def test_jax_dry_run_resolves_fork_and_rejects_incompatible_workers(monkeypatch,
     assert cmd_up(args, cfg) == 2
     assert "JAX worker image" in capsys.readouterr().out
     args.image = IMAGE
-    args.run += " --hardware cpu"
+    command = args.run
+    for flag in ("--hardware cpu", "--hardware-p cpu", "--hardware-p=cpu"):
+        args.run = f"{command} {flag}"
+        assert cmd_up(args, cfg) == 2
+        assert "requires --hardware cuda4090" in capsys.readouterr().out
+    args.run = f"{command} --no-upload-a"
     assert cmd_up(args, cfg) == 2
-    assert "requires --hardware cuda4090" in capsys.readouterr().out
+    assert "requires --upload-artifacts" in capsys.readouterr().out
 
 
 def test_up_requires_b2_durability_contract_before_spend(
@@ -1495,7 +1500,8 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
         assert argv[0] == "/opt/jax/bin/python" and cwd == tmp_path
         assert env["JAX_PLATFORMS"] == "cuda" and "GH_TOKEN" not in env
         calls.append("preflight")
-        return json.dumps(jax_preflight.probe())
+        assert argv[2:] == job["input"]["run_argv"][1:]
+        return json.dumps(jax_preflight.probe(argv[2:]))
 
     def run(argv, *, cwd, env, check=True):
         assert cwd == tmp_path and "GH_TOKEN" not in env

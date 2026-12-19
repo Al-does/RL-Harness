@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import platform
+import sys
 from importlib.metadata import version
 from pathlib import Path
 
+from harness.cli import build_parser
 from harness.hardware import preflight_jax
 
 
-def probe() -> dict[str, str]:
+def parse_jax_options(argv: list[str]) -> argparse.Namespace:
+    """Apply the training CLI's aliases and abbreviations before renting or running."""
+    try:
+        options = build_parser().parse_args(argv)
+    except SystemExit as error:
+        raise ValueError("invalid JAX training command") from error
+    if options.hardware_profile not in {"auto", "cuda4090"}:
+        raise ValueError("Serverless JAX requires --hardware cuda4090 or auto")
+    if options.upload_artifacts is not True:
+        raise ValueError("Serverless JAX requires --upload-artifacts")
+    return options
+
+
+def probe(argv: list[str]) -> dict[str, str]:
+    parse_jax_options(argv)
     device = preflight_jax("cuda4090")
     cuda_version = version("nvidia-cuda-runtime")
     if device.platform != "gpu" or not cuda_version.startswith("13."):
@@ -31,4 +48,4 @@ def probe() -> dict[str, str]:
 
 
 if __name__ == "__main__":
-    print(json.dumps(probe()))
+    print(json.dumps(probe(sys.argv[1:])))

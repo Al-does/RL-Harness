@@ -381,7 +381,11 @@ def validate_runtime(spec: dict[str, Any]) -> dict[str, str]:
         # A separate process releases the probe's CUDA context before training.
         try:
             output = subprocess.check_output(
-                [str(_JAX_ENV / "bin/python"), str(_STAGED_ARTIFACT_DIR / "jax_preflight.py")],
+                [
+                    str(_JAX_ENV / "bin/python"),
+                    str(_STAGED_ARTIFACT_DIR / "jax_preflight.py"),
+                    *spec["run_argv"][1:],
+                ],
                 cwd=EXPERIMENT_DIR,
                 env=experiment_env(""),
                 text=True,
