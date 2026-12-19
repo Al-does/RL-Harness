@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).parents[1]
 CANONICAL_DIR = ROOT / ".agents" / "skills"
@@ -40,13 +39,29 @@ HARDCODED_MODEL_RE = re.compile(
 )
 
 
-def _parse_frontmatter(skill_md: Path) -> dict:
+def _parse_frontmatter(skill_md: Path) -> dict[str, str]:
     text = skill_md.read_text(encoding="utf-8")
     assert text.startswith("---\n"), f"{skill_md} must start with YAML frontmatter"
     parts = text.split("---\n", 2)
     assert len(parts) == 3, f"{skill_md} has unterminated YAML frontmatter"
-    data = yaml.safe_load(parts[1])
-    assert isinstance(data, dict), f"{skill_md} frontmatter must be a mapping"
+    data: dict[str, str] = {}
+    current_key: str | None = None
+    for raw_line in parts[1].splitlines():
+        line = raw_line.rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if raw_line[:1].isspace() and current_key is not None:
+            data[current_key] = f"{data[current_key]} {line.strip()}".strip()
+            continue
+        assert ":" in line, f"{skill_md} has malformed frontmatter line: {line!r}"
+        key, value = line.split(":", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        data[key] = value
+        current_key = key
+    assert data, f"{skill_md} frontmatter must be a non-empty mapping"
     return data
 
 

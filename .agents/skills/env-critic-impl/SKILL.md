@@ -19,17 +19,21 @@ line numbers.
    - Verify transition/emission tensor axes and sampling order match the
      process class in `brief.md` (edge-emitting vs. state-emitting, controlled
      kernels axis order `(action, token, source, dest)` where applicable).
-   - If a pure-JAX twin (`envs/hmm/jax_env.py` or domain JAX adapter) is used
-     for Stage 3 screening, confirm token law, reset semantics, timing, and
-     exact belief filtering match the NumPy `HMMEnv` path (or require a parity
-     unit test before GPU launch).
+   - If a pure-JAX twin (`JaxHMMEnv`, `JaxControlledHMMEnv`, and `EdgeTask` in
+     `envs/hmm/jax_env.py`, or a domain JAX adapter) is used for Stage 3
+     screening, confirm token law, reset semantics, timing, and exact belief
+     filtering match the NumPy `HMMEnv` path (or require a parity unit test
+     before GPU launch).
 
 2. **Delayed-emission off-by-one indexing**
    - Check `delay` and `reset_emission` timing end to end between env step,
      filter update, and probe target extraction.
    - Specifically watch for the recurring `delay=1` off-by-one bug where
      `belief_current @ emission_matrix` (or applying an extra transition) is
-     shifted one step too far relative to the decision-time observation.
+     shifted one step too far relative to the decision-time observation, and
+     verify that `delay=1` privileged `pending_posterior` in `JaxHMMEnv` /
+     `JaxControlledHMMEnv` never leaks into `obs` (only the visible token and
+     optional executed-action features may enter `obs`).
 
 3. **Probe-target confusion (`s_t` vs. `c_t` vs. `b_t`)**
    - Verify the probe adapter extracts the exact target declared in `brief.md`.
@@ -64,9 +68,10 @@ line numbers.
      \(R^2\)).
    - Confirm actor observations contain **no** reward, latent state, or
      ground-truth belief unless explicitly exempted in `brief.md`.
-   - Confirm two-repo architecture rules: `envs/` never imports `harness`,
-     `learners`, `losses`, `analysis`, or `experiments`, and no personal
-     experiment repo names are hardcoded in `RL-Harness`.
+   - Confirm two-repo architecture rules (`tests/test_architecture.py`): `envs/`
+     never imports `harness`, `learners`, `losses`, `analysis`, `experiments`,
+     `ray`, or `torch`, and no personal experiment repo names are hardcoded in
+     `RL-Harness`.
 
 ## Output Format (`critiques/impl.md`)
 

@@ -19,13 +19,12 @@ tearing down all rented GPUs.
 ## Prerequisites & Provisioning Rules
 
 Read `vast-provisioning` (and `vast-experiment-run` in your experiment repo,
-if present) before renting. **Vast.ai is the primary backend for pure-JAX
-screening** because Vast bootstrap runs `uv sync --group jax-cuda` and
-validates JAX CUDA. The default RunPod Pod image
-(`devops/runpod/pods/Dockerfile`) ships PyTorch/RLlib without JAX and skips
-experiment dependency installation at startup, so only use
-`runpod-provisioning` as a fallback for PyTorch/RLlib screening (or when a
-JAX-enabled image is explicitly configured).
+if present) before renting. Both **Vast.ai** and **RunPod Pods** (`runpod-provisioning`)
+support pure-JAX v0.3 screening: Vast bootstrap runs `uv sync --group jax-cuda`
+and validates JAX CUDA, while RunPod Pods require the digest-pinned JAX Pod
+image (`--image "$POD_IMAGE"`; legacy PyTorch images are rejected in preflight)
+and sync the locked `jax-cuda` environment at startup before running a compiled
+JAX GPU check.
 
 - **Single cheap GPU:** rent 1× RTX 4090 (or a 24 GB near-equivalent per
   `vast-provisioning`, e.g., `RTX_3090`, `RTX_3090_TI`, `RTX_5090`, `L40S`,
@@ -35,10 +34,12 @@ JAX-enabled image is explicitly configured).
   track only your own instance ID(s), and only `destroy --id <your-id>`.
 - **Never dump raw instance metadata** (`vastai show instance --raw` leaks
   secrets); use `provision status` or `provision inspect <id>`.
-- **JAX on Vast:** Vast bootstrap runs `uv sync --group jax-cuda` by default,
-  and `--run` executes inside the activated `.venv` (do **not** prefix `--run`
-  with `uv run`). On RunPod Pods, do not assume JAX is installed unless using
-  a JAX-enabled image.
+- **Remote CLI & JAX sync:** on Vast, `--run` executes inside the activated
+  `.venv` (do **not** prefix `--run` with `uv run`). Launch pure-JAX runs with:
+  - Full screen: `rl-harness <EXPERIMENT_MODULE> --runtime jax --hardware cuda4090 --upload-artifacts --seed <SEED>`
+  - Live remote smoke check: `rl-harness <EXPERIMENT_MODULE> --runtime jax --hardware cuda4090 --smoke --publish-smoke --upload-artifacts`
+  On RunPod Pods, always pass `--image "$POD_IMAGE"` (digest-pinned JAX image;
+  the experiment lock must include `jax-cuda` and `rl-harness[storage]`).
 - **Scope:** run 1–3 seeds (e.g., seeds 42–44) of pure-JAX screening:
   Transformer + matched-parameter Memoryless baseline (same observation
   encoding, no history leakage).
@@ -49,7 +50,7 @@ Never sit in a tight polling loop.
 
 1. **Launch** the screening run via `devops.vast.provision up` (pushed ref on
    your experiment repo branch + required durability forwarding B2), or via
-   `devops.runpod.pods.provision up` when running a PyTorch/RLlib fallback on
+   `devops.runpod.pods.provision up --image "$POD_IMAGE"` when falling back to
    RunPod Pods.
 2. **One 2–3 minute post-launch liveness check:**
    - *Vast.ai:* verify the box reached readiness (`/root/.vast_ready`), the
@@ -63,11 +64,13 @@ Never sit in a tight polling loop.
 3. **Spaced reminders (15–30 minute intervals):** match check spacing to
    expected runtime (e.g., 200M JAX steps ≈ 1–3 min, 2B JAX steps ≈ 20 min on
    a 4090). Sleep between checks.
-4. **Read authoritative progress state only:** on Vast, inspect actual
-   progress files (`condition_summary.json`, Tune progress / metrics JSON,
-   `ps`, `nvidia-smi`) — **never** rely solely on `/root/run.log` (stale
-   `/root/run.log` during progressing runs has caused premature box
-   destruction). On RunPod Pods, check `status` and container `logs`.
+4. **Read authoritative progress state only:** on Vast, inspect v0.3 JAX
+   progress files (`artifacts/<run_id>/metrics.jsonl`,
+   `results/<run_id>/run_manifest.json` including `jax_timing`, checkpoint
+   `metadata.json`, `condition_summary.json`, plus `ps` and `nvidia-smi`) —
+   **never** rely solely on `/root/run.log` (stale `/root/run.log` during
+   progressing runs has caused premature box destruction). On RunPod Pods,
+   check `status` and container `logs`.
 
 ## Minimum-Intervention RL Optimization
 
@@ -77,8 +80,10 @@ chance or fails to separate from the Memoryless baseline:
 1. Read `references/rl_field_guide.md` in this skill directory. It is
    **advisory, not prescriptive** — there is no rigid intervention order.
 2. Check **optimizer/infrastructure bugs first** (e.g., Adam update starvation
-   from oversized minibatches, wrong receptive field, or RLlib `vf_clip_param`
-   if not using JAX) before touching exploration or step budgets.
+   from oversized minibatches, wrong `TransformerActorCritic` receptive field,
+   or `GRUActorCritic` collection-mode mismatch) before touching exploration or
+   step budgets. (Historical RLlib/PyTorch workflows live only on the
+   `legacy-rllib` tag.)
 3. **Stay strictly inside `brief.md`'s RL Intervention Policy.** Never use
    forbidden interventions (auxiliary next-token/belief losses, privileged
    state/belief critics, policy-altering reward shaping, or reward leakage

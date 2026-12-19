@@ -53,10 +53,14 @@ Factored Pusher, Belief-Quotient Ladder, MRRXOR, Cassandra, RockSample):
 - **Watch out:** Constant nonzero entropy bonuses can keep policies permanently
   noisy, suppress sharp action boundaries, or mask representation collapse.
 
-### Pure-JAX execution & step-budget scaling
-- **Worked:** Pure-JAX environments (`envs/hmm/jax_env.py`) and trainers cut
+### Pure-JAX execution & v0.3 primitives
+- **Worked:** Pure-JAX environments (`envs/hmm/jax_env.py`) and host loops
+  (`harness.jax_runner.run_jax` with `learners.jax.{make_ppo, make_sac}`) cut
   200M-step runs to ~30–130 s and 2B-step runs to ~20 min on a single RTX 4090,
   making 200M → 1B → 2B budget scaling cheap enough for slow-switching HMMs.
+  Build the learner once per config and pass the same bound `update` to
+  `run_jax` so JAX reuses the JIT trace; inspect `jax_timing` in
+  `run_manifest.json` to separate compile, chunk, and checkpoint costs.
 - **Failed / diminishing returns:** Extending 4B → 6B steps once reward was
   already flat yielded negligible change (\(\pm 0.003\)). If reward is flat
   after a clean 1B–2B JAX run with healthy update density, diagnose the
@@ -64,27 +68,33 @@ Factored Pusher, Belief-Quotient Ladder, MRRXOR, Cassandra, RockSample):
 
 ### Regularization, matched baselines & receptive-field pitfalls
 - **Worked:** AdamW weight decay (`1e-2` in Demand Memory, `1.0` in MRRXOR
-  grokking) helped generalization and clean belief formation. Comparing a
-  Transformer against a matched-parameter Memoryless MLP (and optional GRU)
-  cleanly separated true memory use from token-level or sequence-pool
-  memorization.
-- **Watch out (receptive field):** Swapping strict 32-frame RoPE for a 4-layer
-  banded 32-token attention model silently expands the effective receptive
-  field to \(4 \times 32 = 128\) lags. Always verify the true causal window.
+  grokking) helped generalization and clean belief formation. Comparing
+  `TransformerActorCritic` against a matched-parameter `MLPActorCritic`
+  (Memoryless) and optional `GRUActorCritic` (using `collection="episodes"` for
+  synchronized complete episodes, since `GRUActorCritic` has unbounded
+  `lookback=None`) cleanly separated true memory use from token-level or
+  sequence-pool memorization.
+- **Watch out (receptive field):** The banded `TransformerActorCritic` retains
+  `n_layers * context_len` raw observations for streaming lookback — swapping a
+  strict 32-frame window for a 4-layer, 32-token banded transformer silently
+  expands the effective receptive field to \(4 \times 32 = 128\) lags. Always
+  verify the true causal window.
+- **Watch out (auxiliary losses):** `losses.jax.AuxiliaryLoss` exists in v0.3
+  for explicit auxiliary-head studies, but auxiliary next-token or
+  belief-prediction heads remain **forbidden by default** during Stage 3
+  screening unless explicitly exempted in `brief.md`.
 - **Watch out (decodability \(\ne\) causal use):** High probe \(R^2\) can occur
   even when the greedy policy is degenerate (always-one-action) or driven by a
   short 32-token filter. Always check task reward separation, action-frequency
   entropy, and init → final probe \(1 - R^2\) with predictive controls.
 
-### RLlib & throughput traps (only when not using pure JAX)
-- **Worked:**
-  - Set `vf_clip_param = 1e9` (RLlib clips *squared* value error, not raw
-    error, which silently stalls value learning at small defaults).
-  - Single causal pass per episode + PyTorch SDPA + reduced oversampling gave
-    ~2.8× throughput gain.
-  - Monitor Ray object-store spilling (>150 GB spill caused a 35× slowdown).
-- **Failed:** `torch.compile`, larger value chunks, and matmul-precision
-  tweaks gave negligible speedup relative to their complexity.
+### Historical note (`legacy-rllib` tag only)
+Ray/RLlib and PyTorch were removed in `RL-Harness` v0.3.0. If reproducing an
+older study pinned to the `legacy-rllib` tag, note the historical traps from
+pre-v0.3 runs: RLlib clipped squared value error unless `vf_clip_param = 1e9`,
+single causal pass + PyTorch SDPA beat `torch.compile`, and Ray object-store
+spilling (>150 GB) caused severe slowdowns. None of these apply to v0.3 pure-JAX
+runs.
 
 ---
 
