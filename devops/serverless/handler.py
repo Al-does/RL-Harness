@@ -382,7 +382,7 @@ def validate_publication_path(results_dir: str | Path | None) -> None:
         return
     path = Path(os.path.normpath(EXPERIMENT_DIR / results_dir))
     root = EXPERIMENT_DIR / "experiments"
-    if root not in path.parents or "artifacts" in path.relative_to(root).parts:
+    if not path.is_relative_to(root) or "artifacts" in path.relative_to(root).parts:
         raise ValueError(
             "--self-destruct requires --results-dir under experiments/ outside artifacts/"
         )

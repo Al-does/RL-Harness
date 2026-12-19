@@ -700,8 +700,9 @@ def test_jax_dry_run_resolves_fork_and_rejects_incompatible_workers(monkeypatch,
         args.run = f"{command} --results-dir={directory}"
         assert cmd_up(args, cfg) == 2
         assert "--self-destruct requires --results-dir" in capsys.readouterr().out
-    args.run = f"{command} --results-dir experiments/test/results/custom"
-    assert cmd_up(args, cfg) == 0
+    for directory in ("experiments", "experiments/test/results/custom"):
+        args.run = f"{command} --results-dir {directory}"
+        assert cmd_up(args, cfg) == 0
 
 
 def test_up_requires_b2_durability_contract_before_spend(
