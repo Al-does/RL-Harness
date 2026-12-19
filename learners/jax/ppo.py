@@ -4,7 +4,6 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
-from zlib import crc32
 
 import jax
 import jax.numpy as jnp
@@ -17,6 +16,7 @@ from losses.jax import (
     masked_mean,
     ppo_loss,
 )
+from losses.jax.auxiliary import active_terms, init_heads
 
 from .collection import (
     History,
@@ -196,9 +196,7 @@ def make_ppo(
         not isinstance(model.lookback, int) or model.lookback < 0
     ):
         raise ValueError("model.lookback must be a nonnegative integer or None")
-    terms = tuple(term for term in auxiliary if term.weight)
-    if len({term.name for term in terms}) != len(terms):
-        raise ValueError("Active auxiliary namespaces must be unique")
+    terms = active_terms(auxiliary)
     if optimizer is None:
         optimizer = optax.chain(
             optax.clip_by_global_norm(config.max_grad_norm),
@@ -214,10 +212,7 @@ def make_ppo(
     def init(key):
         key, model_key, reset_key, aux_key = jax.random.split(key, 4)
         params = model.init(model_key)
-        aux_params = {
-            term.name: term.init(jax.random.fold_in(aux_key, crc32(term.name.encode())))
-            for term in terms
-        }
+        aux_params = init_heads(terms, aux_key)
         rollout = (
             initial_rollout(env, model, reset_key, config.num_envs)
             if streaming

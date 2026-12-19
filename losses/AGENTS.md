@@ -38,6 +38,15 @@ network outputs with targets multiplied by `q_scale`. Shift successor values
 after encoding the entire causal history. Include the pre-reset observation
 when bootstrapping truncations.
 
+Pass `auxiliary=(head,)` to `make_sac` to train a head and actor jointly on
+replayed decisions. Targets receive `obs`, `action`, `reward`, `valid` and
+`next_obs` aligned to each action, including the last observation before a
+reset. Keep `final_obs` for whole episodes or every `next_obs` for streaming
+when packing replay. Only decision rows count toward the loss. The actor
+optimizer receives `(actor_params, aux_params)` with active heads. Include
+head settings in the run metadata. Full checkpoints retain the heads and
+optimizer slots while `state.params` remains the inference policy.
+
 ## RLlib losses
 
 This folder holds reusable tensor loss operations and composable extensions
