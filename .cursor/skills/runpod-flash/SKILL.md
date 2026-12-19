@@ -6,8 +6,9 @@ description: Deploy, run, verify, retrieve, and clean up no-user-image RunPod Fl
 # RunPod Flash
 
 Read `devops/flash/README.md` and `docs/runpod_execution.md` first. Flash
-packages source and non-Torch dependencies into an artifact and uses RunPod's
-managed Python 3.12/Torch GPU runtime.
+packages the launcher, handler and GPU probe for RunPod's managed Python
+3.12 runtime. Each job syncs a separate Python 3.13 environment from the
+experiment lock and runs a compiled JAX CUDA 13 probe before training.
 
 ## Safety rules
 
@@ -21,8 +22,8 @@ managed Python 3.12/Torch GPU runtime.
 - Never put credentials in job input. The launcher verifies endpoint
   credentials by name and redacts values.
 - Require full immutable experiment and harness SHAs.
-- Require `--forward-b2`, a positive training iteration, uploaded checkpoint,
-  and canonical durability manifest.
+- Require `--forward-b2`, a completed JAX budget, uploaded metrics and final
+  checkpoint state and metadata, and the canonical durability manifest.
 - Keep `up` attached in a persistent terminal until durable success or a
   diagnosed terminal failure. An agent must not stop merely because a job was
   submitted or remains `IN_QUEUE`/`IN_PROGRESS`.
@@ -34,8 +35,10 @@ managed Python 3.12/Torch GPU runtime.
 
 ## Required environment
 
-`RUNPOD_API_KEY` must be available as a Cursor Runtime Secret or process
-environment variable. Install the local SDK with:
+Set `RUNPOD_API_KEY`, `GH_TOKEN`, `B2_BUCKET`, `B2_ENDPOINT`,
+`B2_APPLICATION_KEY_ID` and `B2_APPLICATION_KEY` in the process environment.
+Configure `FlashConfig.EXPERIMENT_REPO_URL` for the fork. Its lock must include
+`jax-cuda` and `rl-harness[storage]`. Install the local SDK with the Flash group.
 
 ```bash
 uv sync --group flash
@@ -86,7 +89,7 @@ uv run --group flash python -m devops.flash.provision up \
   --endpoint-id ENDPOINT_ID \
   --experiment-ref EXPERIMENT_SHA --library-ref HARNESS_SHA \
   --run-name RUN_NAME \
-  --run "rl-harness experiments.study.condition.experiment --smoke --upload-artifacts --run-id RUN_NAME" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --upload-artifacts --run-id RUN_NAME" \
   --max-age 0.5 --queue-timeout 20 \
   --progress-interval 30 --no-progress-timeout 10 \
   --max-price 1.25 --max-estimated-cost 0.75 \
@@ -96,7 +99,7 @@ uv run --group flash python -m devops.flash.provision destroy ENDPOINT_ID --yes
 ```
 
 Repeat the `up` command with `--yes` only after reviewing preflight. Record
-endpoint policy, exact Python/Ray/Torch/CUDA versions, training iteration,
+endpoint policy, the lock SHA-256, Python, JAX and CUDA versions, update count,
 checkpoint keys, canonical manifest key, and durable retrieval evidence.
 
 ## Mandatory supervision and recovery

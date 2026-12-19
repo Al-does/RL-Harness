@@ -195,7 +195,8 @@ def checkout(
             env=env,
         )
     run(["git", "fetch", "--depth", "1", "origin", ref], cwd=target, env=env)
-    run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=target)
+    # Sparse clones fetch the lock and project files lazily during checkout.
+    run(["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"], cwd=target, env=env)
     completed = run(
         ["git", "rev-parse", "HEAD"],
         cwd=target,

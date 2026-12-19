@@ -1276,8 +1276,8 @@ def test_retrieval_downloads_and_validates_hashes(tmp_path):
         "bucket": "bucket",
         "files": [
             {
-                "relative_path": "checkpoints/model.pt",
-                "key": "prefix/checkpoints/model.pt",
+                "relative_path": "checkpoints/step_000000000016/state.bin",
+                "key": "prefix/checkpoints/step_000000000016/state.bin",
                 "size_bytes": len(content),
                 "sha256": digest,
             }
@@ -1290,7 +1290,7 @@ def test_retrieval_downloads_and_validates_hashes(tmp_path):
 
         def download_file(self, bucket, key, target):
             assert bucket == "bucket"
-            assert key == "prefix/checkpoints/model.pt"
+            assert key == "prefix/checkpoints/step_000000000016/state.bin"
             Path(target).write_bytes(self.value)
 
     files = retrieve_manifest_artifacts(
@@ -1388,9 +1388,11 @@ def test_handler_requires_completed_jax_budget_and_uploaded_final_state(tmp_path
         validate_run_outputs(tmp_path, argv, RUN_NAME)
 
 
-@pytest.mark.parametrize("custom_results", [False, True])
-def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
-    tmp_path, monkeypatch, custom_results
+@pytest.mark.parametrize(
+    ("flash", "custom_results"), [(False, False), (False, True), (True, False)]
+)
+def test_jax_worker_bootstraps_locked_training_and_returns_durable_evidence(
+    tmp_path, monkeypatch, flash, custom_results
 ):
     args = _up_args()
     if custom_results:
@@ -1402,6 +1404,12 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
         push_results=False, results_branch="results",
     )
     job["id"] = "job-1"
+    if flash:
+        job["input"]["delivery"] = "runpod-flash-artifact"
+        monkeypatch.setattr(handler_module, "_FLASH_DELIVERY", True)
+        monkeypatch.setattr(handler_module, "_JAX_ENV", tmp_path / ".venv")
+        monkeypatch.setattr(handler_module, "LIBRARY_DIR", Path(__file__).resolve().parents[1])
+    training_python = str(handler_module._JAX_ENV / "bin/python")
     assert validate_input(job)["runtime"] == "jax"
     monkeypatch.setattr(handler_module, "EXPERIMENT_DIR", tmp_path)
     monkeypatch.setenv("RUNPOD_ENDPOINT_ID", "ep-1")
@@ -1429,7 +1437,7 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
     calls = []
 
     def probe(argv, *, cwd, env, text):
-        assert argv[0] == "/opt/jax/bin/python" and cwd == tmp_path
+        assert argv[0] == training_python and cwd == tmp_path
         assert env["JAX_PLATFORMS"] == "cuda" and "GH_TOKEN" not in env
         calls.append("preflight")
         assert argv[2:] == job["input"]["run_argv"][1:]
@@ -1437,13 +1445,16 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
 
     def run(argv, *, cwd, env, check=True):
         assert cwd == tmp_path and "GH_TOKEN" not in env
-        if argv[0] == "uv":
-            assert argv[1:4] == ["sync", "--locked", "--offline"]
+        if "sync" in argv:
+            if flash:
+                assert argv[1:7] == ["-m", "uv", "sync", "--locked", "--python", "3.13"]
+            else:
+                assert argv[:4] == ["uv", "sync", "--locked", "--offline"]
             assert argv[-3:] == ["--no-default-groups", "--group", "jax-cuda"]
-            assert env["UV_PROJECT_ENVIRONMENT"] == "/opt/jax"
+            assert env["UV_PROJECT_ENVIRONMENT"] == str(handler_module._JAX_ENV)
             calls.append("sync")
         else:
-            assert argv[:3] == ["/opt/jax/bin/python", "-m", "harness.cli"]
+            assert argv[:3] == [training_python, "-m", "harness.cli"]
             assert argv[3:] == job["input"]["run_argv"][1:]
             assert env["JAX_PLATFORMS"] == "cuda"
             calls.append("train")
@@ -1454,6 +1465,8 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
 
     monkeypatch.setattr(handler_module.subprocess, "check_output", probe)
     monkeypatch.setattr(handler_module, "run", run)
+    if flash:
+        monkeypatch.setattr(handler_module, "run_with_heartbeat", run)
     output = handler_module.handler(job)
     assert calls == ["sync", "preflight", "train"]
     entry = dict(job["input"], endpoint_id="ep-1", job_id="job-1")

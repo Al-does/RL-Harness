@@ -11,8 +11,9 @@ interactive profiling does. Read `devops/runpod/pods/README.md` and
 `docs/runpod_execution.md` before changing or operating it.
 
 Shared phased execution helpers live in `devops/runpod/execution/` (preflight,
-resource contracts, clean-worktree results publication, B2 durability, portable
-checkpoint guidance). Serverless may fall back here with `--fallback pods`.
+resource contracts, clean-worktree results publication and B2 durability).
+Serverless may fall back here with
+`--fallback pods --pod-image "$POD_IMAGE"`.
 
 ## Safety rules
 
@@ -59,22 +60,24 @@ Batch jobs need no SSH key. Interactive mode automatically uses
 or `RUNPOD_SSH_KEY_PATH`. Only the public key is injected. Cursor Cloud
 bootstrap creates an RSA pair, so do not put private keys in dashboard secrets.
 
-The experiment and harness refs must exist on GitHub before launch. The public,
-digest-pinned GHCR image contains the environment and runner only; experiment
-and harness source are cloned at startup.
+Configure `RunPodConfig.EXPERIMENT_REPO_URL` for the experiment fork. Push
+both refs before launch. Set `POD_IMAGE` to the public, digest-pinned JAX
+Pod image described in `devops/runpod/pods/README.md`. Supply `--image` for
+both interactive and batch jobs. The experiment lock must include `jax-cuda`
+and `rl-harness[storage]` for durable training.
 
 ## Launch workflow
 
 Run from the harness or its editable-dependent experiment checkout:
 
 ```bash
-uv run python -m devops.runpod.pods.provision up \
+uv run python -m devops.runpod.pods.provision up --image "$POD_IMAGE" \
   --commit EXPERIMENT_SHA \
   --library-commit HARNESS_SHA \
   --run-name RUN_NAME \
   --max-age 1 \
   --max-price 0.50 \
-  --run "rl-harness experiments.study.condition.experiment --smoke --upload-artifacts --run-id RUN_NAME" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --publish-smoke --upload-artifacts --run-id RUN_NAME" \
   --forward-b2 --self-destruct --dry-run
 ```
 
@@ -82,10 +85,9 @@ Review the resolved refs, image digest, GPU request, hourly price, and hard-cap
 estimate. If preflight rejects a nonexistent SHA, fix the ref before `--yes`.
 If acceptable, repeat the same command with `--yes` instead of `--dry-run`.
 
-The runner validates pinned Ray/Torch/Gymnasium versions and
-`torch.cuda.is_available()` before training. A Community host can occasionally
-advertise a GPU without exposing CUDA; this must fail and self-terminate. Retry
-on a new Pod rather than weakening the check.
+The runner syncs the locked `jax-cuda` environment after checkout and runs
+a compiled JAX operation on the GPU before training. If CUDA is unavailable,
+verify self-termination before retrying.
 
 ## Observe and clean up
 
@@ -118,7 +120,7 @@ Use interactive mode for terminal debugging and profiling. It does not accept
 `--run`; connect and execute commands manually.
 
 ```bash
-uv run python -m devops.runpod.pods.provision up \
+uv run python -m devops.runpod.pods.provision up --image "$POD_IMAGE" \
   --interactive --max-age 2 --max-price 0.50 --dry-run
 
 # Repeat with --yes, then:
@@ -136,7 +138,7 @@ For a validation run, record:
 
 1. `RESERVED`, Community placement and actual GPU.
 2. Checked-out experiment and harness SHAs (preflight-verified when exact).
-3. CUDA availability plus completed training steps.
+3. JAX GPU execution, completed budget and final checkpoint state and metadata.
 4. Artifacts **and** compact results uploaded to B2 and hash-verified after
    Pod deletion.
 5. MLflow tags for both SHAs and the immutable image digest.

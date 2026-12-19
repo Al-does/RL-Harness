@@ -100,7 +100,7 @@ repo: `--self-destruct` (default on with `--run`), `--no-self-destruct`,
 `--run-name NAME`, `--results-branch NAME`, `--github-token`,
 `--teardown-on-error`, and `--durability {required,compact-only}`. Durability defaults to `required` for
 self-destruct runs and automatically preflights/forwards B2. Use
-`compact-only` only when losing checkpoints and raw Tune history is deliberate.
+`compact-only` only when losing checkpoints and raw training metrics is deliberate.
 `destroy`: `--all` or `--id <id> ...` (`--yes` skips confirm).
 `reap`: `--max-age HOURS` (override), `--yes`.
 `inspect <id>`: redacted metadata (never use `vastai show instance --raw`).
@@ -142,25 +142,17 @@ Notes:
 ## `--run` semantics
 
 The command runs in the repo dir inside a detached `tmux` session named `run`.
-The runner activates the pre-synced `.venv` first; do **not** prefix the command
-with `uv run`, because Ray would otherwise recreate the uv environment for
-worker processes. Example:
-`--run "rl-harness MODULE --runtime jax --hardware cuda4090 --seed 0"`.
+The runner activates the pre-synced `.venv` first. Invoke the entry point directly
+with `--run "rl-harness MODULE --runtime jax --hardware cuda4090 --seed 0"`.
 Substitute the experiment's dotted leaf module for `MODULE`.
 
 ## JAX is installed by default
 
-Bootstrap runs `uv sync --group jax-cuda` and checks that JAX can use the
-GPU. It checks Torch CUDA only if installed. See `/root/uv_sync.log` and
-`UV_SYNC_GROUPS` in `devops/vast/config.py`. Check that the selected
-experiment ref defines the requested groups.
-
-For historical recipes on a ref with a separate `legacy` group, use the
-experiment repo's legacy launcher to include both `jax-cuda` and `legacy`
-in `VastConfig.UV_SYNC_GROUPS` before readiness checks. Select
-`--runtime legacy` in the bare remote command. Required-durability CLI
-smokes still need `--publish-smoke`. Use the recorded pair of revisions
-and their original installation instructions for reproduction.
+Bootstrap runs `uv sync --group jax-cuda` and exercises the GPU with a
+compiled JAX operation before declaring readiness. Check that the experiment
+ref defines the groups listed in `devops/vast/config.py`. See
+`/root/uv_sync.log` for installation failures. Required-durability CLI smokes
+need `--publish-smoke`.
 
 ## Self-destruct (push results, then destroy)
 
@@ -173,7 +165,7 @@ explicit **`--branch`**; `--commit` and detached-HEAD launches require
 **Git vs B2:** Git publication is path-scoped to `experiments/**/results/**`;
 `artifacts/` and `.smoke/` are never pushed. Experiment recipes choose what
 goes in each tree — typically JSON curves and manifests in `results/`,
-checkpoints and Tune trees in `artifacts/` (B2). If an agent saves a plot under
+checkpoints and raw metrics in `artifacts/` (B2). If an agent saves a plot under
 `results/` on purpose, it will be published.
 
 Per-experiment `artifacts/` trees are ignored by Git, so checkpoints and raw
@@ -256,8 +248,6 @@ pathologically slow hosts.
   live-validated RTX 4090 base. The active virtual environment uses the
   experiment lockfile's training dependencies.
 - Bootstrap logs cgroup CPU quota, host load, and PCIe link generation/width.
-  `harness/hardware.py` caps Ray's logical CPU resources and experiment resource
-  sizing to the same cgroup-aware CPU count.
 - If a `provision up` process is interrupted, an instance may already be
   created; run `status` / `destroy --all` to be safe.
 
