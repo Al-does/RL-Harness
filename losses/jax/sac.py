@@ -17,7 +17,14 @@ def _policy_values(log_probs, q1, q2):
 
 
 def critic_targets(
-    reward, log_probs, target_q1, target_q2, *, gamma, alpha, bootstrap=None,
+    reward,
+    log_probs,
+    target_q1,
+    target_q2,
+    *,
+    gamma,
+    alpha,
+    bootstrap=None,
     successor_indices=None,
 ):
     """One-step soft targets from causal predictions in return units.
@@ -36,7 +43,11 @@ def critic_targets(
             successor_indices.dtype, jnp.integer
         ):
             raise ValueError("Expected one integer successor index per reward")
-        if bootstrap is None or bootstrap.shape != reward.shape or bootstrap.dtype != jnp.bool_:
+        if (
+            bootstrap is None
+            or bootstrap.shape != reward.shape
+            or bootstrap.dtype != jnp.bool_
+        ):
             raise ValueError("Expected one boolean bootstrap flag per reward")
         successors = jnp.take_along_axis(values, successor_indices, axis=1)
         successors = jnp.where(bootstrap, successors, 0)

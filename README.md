@@ -81,9 +81,10 @@ never import named experiments.
 Compose the environment, model and learner in the experiment. Both `make_ppo`
 and `make_sac` expose `init`, `update` and `env_steps_per_update` for the
 [host loop](harness/AGENTS.md#jax-lifecycle). Other algorithms can supply
-those directly. Use streaming PPO for mixed episode lengths. The
+those directly. For mixed episode lengths, use streaming PPO or opt in to
+streaming [discrete SAC](learners/AGENTS.md#discrete-sac). The
 [critic-free GRU](learners/AGENTS.md#full-episode-gru-and-critic-free-updates)
-and [discrete SAC](learners/AGENTS.md#discrete-sac) use complete, synchronized
+and default SAC collector use complete, synchronized
 episodes. See the [model contract](learners/AGENTS.md) and
 [environment contract](envs/AGENTS.md) for extension points.
 

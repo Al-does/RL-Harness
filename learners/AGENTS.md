@@ -87,20 +87,41 @@ Start each history at reset and change episode IDs at boundaries. Online
 
 ## Discrete SAC
 
-Use `make_sac(env, actor, critic, config)` with synchronized complete episodes.
+Use `make_sac(env, actor, critic, config)` for synchronized complete episodes
+that always end exactly at `num_steps`. For early endings, mixed episode
+lengths or continuing tasks, opt in from the recipe with
+`make_sac(env, actor, critic, config, collection="streaming")`. Record the
+collection mode with the config in runner metadata.
 Set `with_value=False` on shared models. Actor logits parameterize the policy
 and each independent critic predicts one scaled Q per action. The actor lives
 in `state.params`. Take a full runner checkpoint to resume with replay, both
 critics, targets, optimizers, temperature and PRNG state.
 
-`SACConfig` counts replay capacity and minibatches in episodes. Each update
-collects `num_envs` episodes, then runs `gradient_steps` updates on `batch_size`
-episodes sampled with replacement. Set `target_entropy` in nats to learn
+`SACConfig` counts replay capacity and minibatches in rows. Each update
+collects `num_envs` rows of `num_steps` real transitions, then runs
+`gradient_steps` updates on `batch_size` rows sampled with replacement.
+Set `target_entropy` in nats to learn
 alpha from a positive initial value. Omit it for fixed alpha, including zero.
 Keep the sampling distribution's temperature separate from this coefficient.
 If replay memory dominates, pass paired pure `pack_replay` and `unpack_replay`
-functions that round-trip the episode-leading `SACBatch`. Keep the pre-reset
-final observation and bootstrap mask when bootstrapping time limits.
+functions that round-trip the batch-leading `SACBatch` (episodes) or
+`SACWindow` (streaming). Preserve the pre-reset observations and bootstrap
+mask.
+
+Each streaming row is a fixed window that can span multiple resets.
+The actor and critics need bounded `lookback`. Replay stores a prefix of
+raw observations covering the longer lookback, with episode IDs for both
+prefix and decisions. Only decisions enter the losses. Unfinished episodes
+continue across updates with actor memory rebuilt under the new weights.
+`state.rollout` holds the live environments, history and partial returns,
+and `state.learner` holds the SAC state including replay. Use `state.params`
+for an actor snapshot in either mode.
+
+Streaming always bootstraps live window cuts and stops on true termination.
+Set `bootstrap_truncations=True` for time limits. This stores pre-reset
+`next_obs` for each transition and, for models with memory, evaluates a
+target sequence of up to twice the window length plus history. With the
+default finite-horizon treatment, only the last successor needs storage.
 
 ## Legacy RLlib layout
 

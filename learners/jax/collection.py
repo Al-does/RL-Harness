@@ -218,9 +218,7 @@ def collect_streaming(
     history_length = history.obs.shape[1]
     if history_length:
         history = jax.tree.map(
-            lambda prev, new: jnp.concatenate((prev, new), axis=1)[
-                :, -history_length :
-            ],
+            lambda prev, new: jnp.concatenate((prev, new), axis=1)[:, -history_length:],
             history,
             History(trajectory.obs, trajectory.episode_id),
         )
