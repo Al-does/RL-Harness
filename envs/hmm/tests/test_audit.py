@@ -612,4 +612,75 @@ def test_review_regressions():
         ctrl_base.fib_upper_bound, ctrl_base.qmdp_upper_bound
     ) + 1e-12
 
+    # 7. Periodic reducible 8-state cycle yields stationary pi (pi @ T == pi)
+    t_cycle = np.zeros((9, 9), dtype=np.float64)
+    for i in range(8):
+        t_cycle[i, (i + 1) % 8] = 1.0
+    t_cycle[8, 8] = 1.0  # separate absorbing class so chain is reducible
+    e_cycle = np.tile(np.array([[0.5, 0.5]], dtype=np.float64), (9, 1))
+    init_cycle = np.zeros(9, dtype=np.float64)
+    init_cycle[0] = 1.0
+    cycle_dyn = analyze_dynamics(
+        HMMModel(
+            initial_distribution=init_cycle,
+            transition_matrix=t_cycle,
+            emission_matrix=e_cycle,
+        )
+    )
+    assert np.allclose(cycle_dyn.stationary_distribution[:8], 1.0 / 8.0, atol=1e-8)
+    assert cycle_dyn.stationary_distribution[8] < 1e-8
+    assert np.allclose(
+        cycle_dyn.stationary_distribution @ t_cycle,
+        cycle_dyn.stationary_distribution,
+        atol=1e-8,
+    )
+
+    # 8. Non-stationary 2-step PBVI policy: action 0 at t=0 sets up action 1 at t=1.
+    # Steering must use the time-indexed alpha schedule and see support for both actions.
+    t_ns = np.array(
+        [
+            [[0.0, 1.0], [0.0, 1.0]],  # action 0 moves to state 1
+            [[1.0, 0.0], [1.0, 0.0]],  # action 1 moves to state 0
+        ],
+        dtype=np.float64,
+    )
+    e_ns = np.array(
+        [
+            [[1.0, 0.0], [0.0, 1.0]],
+            [[1.0, 0.0], [0.0, 1.0]],
+        ],
+        dtype=np.float64,
+    )
+    r_ns = np.array(
+        [
+            [0.0, 0.1],  # state 0: action 1 gives +0.1 immediately, action 0 sets up state 1
+            [0.0, 2.0],  # state 1: action 1 gives +2.0!
+        ],
+        dtype=np.float64,
+    )
+    ns_spec = AuditSpec.from_controlled_transitions(
+        t_ns,
+        e_ns,
+        initial_distribution=np.array([1.0, 0.0]),
+        reward_matrix=r_ns,
+        episode_length=2,
+        delay=0,
+        reset_emission=False,
+    )
+    ns_rep = audit_environment(
+        ns_spec,
+        suffix_ks=(1,),
+        n_episodes=32,
+        seed=0,
+        compute_steering=True,
+        support_floor=0.1,
+    )
+    assert ns_rep.baselines.bayes_lower_bound <= ns_rep.baselines.bayes_value + 1e-12
+    assert ns_rep.baselines.bayes_value <= ns_rep.baselines.bayes_upper_bound + 1e-12
+    assert ns_rep.geometry.steering is not None
+    # Optimal 2-step policy takes action 0 at t=0 and action 1 at t=1 (50/50 split)
+    assert ns_rep.geometry.steering.n_supported_actions == 2
+    assert np.allclose(ns_rep.geometry.steering.action_support, [0.5, 0.5], atol=0.1)
+
+
 
