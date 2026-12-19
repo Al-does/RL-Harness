@@ -17,26 +17,51 @@ def _policy_values(log_probs, q1, q2):
 
 
 def critic_targets(
-    reward, log_probs, target_q1, target_q2, *, gamma, alpha, bootstrap=None
+    reward,
+    log_probs,
+    target_q1,
+    target_q2,
+    *,
+    gamma,
+    alpha,
+    bootstrap=None,
+    successor_indices=None,
 ):
-    """One-step soft targets for complete, synchronized episodes.
+    """One-step soft targets from causal predictions in return units.
 
-    For [B,T] rewards, predictions start at the first action observation.
+    For whole episodes, predictions start at the first action observation.
     Supply either [B,T,A] predictions for a finite horizon, or [B,T+1,A]
     including the final pre-reset observation and a [B] boolean bootstrap mask.
-    All Q values here are in return units.
+
+    For windows, supply [B,T] indices of the encoded pre-reset successors
+    and a [B,T] boolean bootstrap mask. Masked successors contribute zero.
     """
     expected_q, entropy = _policy_values(log_probs, target_q1, target_q2)
     values = expected_q + alpha * entropy
-    if bootstrap is None:
+    if successor_indices is not None:
+        if successor_indices.shape != reward.shape or not jnp.issubdtype(
+            successor_indices.dtype, jnp.integer
+        ):
+            raise ValueError("Expected one integer successor index per reward")
+        if (
+            bootstrap is None
+            or bootstrap.shape != reward.shape
+            or bootstrap.dtype != jnp.bool_
+        ):
+            raise ValueError("Expected one boolean bootstrap flag per reward")
+        successors = jnp.take_along_axis(values, successor_indices, axis=1)
+        successors = jnp.where(bootstrap, successors, 0)
+    elif bootstrap is None:
         values = jnp.concatenate((values, jnp.zeros_like(reward[:, :1])), axis=1)
+        successors = values[:, 1:]
     else:
         if bootstrap.shape != reward.shape[:1] or bootstrap.dtype != jnp.bool_:
             raise ValueError("Expected one boolean bootstrap flag per episode")
         values = values.at[:, -1].set(jnp.where(bootstrap, values[:, -1], 0))
-    if values[:, 1:].shape != reward.shape:
+        successors = values[:, 1:]
+    if successors.shape != reward.shape:
         raise ValueError("Expected one successor value per reward")
-    return jax.lax.stop_gradient(reward + gamma * values[:, 1:])
+    return jax.lax.stop_gradient(reward + gamma * successors)
 
 
 def critic_loss(prediction1, prediction2, action, targets, *, q_scale=1.0):

@@ -47,11 +47,18 @@ def _reset(env, key, batch_size):
     return jax.vmap(env.reset)(jax.random.split(key, batch_size))
 
 
-def initial_rollout(env, model: ActorCritic, key, num_envs: int) -> Rollout:
+def initial_rollout(
+    env, model: ActorCritic, key, num_envs: int, *, history_length: int | None = None
+) -> Rollout:
+    """Optionally retain more history for other models trained on the rollout."""
     if model.lookback is None:
         raise ValueError("Models with unbounded history require complete episodes")
+    if history_length is None:
+        history_length = model.lookback
+    if history_length < model.lookback:
+        raise ValueError("History must cover model.lookback")
     obs, state = _reset(env, key, num_envs)
-    shape = (num_envs, model.lookback)
+    shape = (num_envs, history_length)
     history = History(
         jnp.zeros(shape + obs.shape[1:], obs.dtype), jnp.full(shape, -1, jnp.int32)
     )
@@ -68,16 +75,17 @@ def _rebuild_memory(model, params, rollout, empty):
     """Only replay raw observations of the unfinished episode, with current weights."""
     if model.lookback == 0:
         return empty
+    history = jax.tree.map(lambda x: x[:, -model.lookback :], rollout.history)
     rebuild = getattr(model, "rebuild_memory", None)
     if rebuild is not None:
-        current = rollout.history.episode_id == rollout.episode_id[:, None]
-        return rebuild(params, rollout.history.obs, current.sum(axis=1, dtype=jnp.int32))
+        current = history.episode_id == rollout.episode_id[:, None]
+        return rebuild(params, history.obs, current.sum(axis=1, dtype=jnp.int32))
 
     def advance(memory, row):
         _, updated = model.step(params, memory, row.obs)
         return select_rows(row.episode_id == rollout.episode_id, updated, empty), None
 
-    time_major = jax.tree.map(lambda x: x.swapaxes(0, 1), rollout.history)
+    time_major = jax.tree.map(lambda x: x.swapaxes(0, 1), history)
     return jax.lax.scan(advance, empty, time_major)[0]
 
 
@@ -129,7 +137,10 @@ def collect_streaming(
     bootstrap_truncations=True,
     diagnostics=None,
 ) -> tuple[Rollout, Trajectory]:
-    """Reset finished rows and keep all unfinished trajectories across calls."""
+    """Reset finished rows and keep all unfinished trajectories across calls.
+
+    Policy-only models omit value and next_value, as in collect_episodes.
+    """
     batch_size = rollout.obs.shape[0]
     empty = model.initial_memory(batch_size)
     if not model.lookback and jax.tree.leaves(empty):
@@ -152,10 +163,8 @@ def collect_streaming(
         )
         done = out.terminated | out.truncated
         total = returns + out.reward.astype(jnp.float32)
-        if value is None:
-            raise ValueError("Streaming requires a value head for bootstrap")
-        bootstrap = jnp.zeros_like(value)
-        if bootstrap_truncations:
+        bootstrap = None if value is None else jnp.zeros_like(value)
+        if value is not None and bootstrap_truncations:
             bootstrap = jax.lax.cond(
                 jnp.any(out.truncated & ~out.terminated),
                 lambda: model.step(params, memory, out.obs)[0].value.astype(
@@ -201,14 +210,15 @@ def collect_streaming(
     )
     end, rows = jax.lax.scan(step, start, jax.random.split(key, num_steps))
     obs, state, memory, episode_id, returns = end
-    last_value = model.step(params, memory, obs)[0].value.astype(jnp.float32)
+    last_value = None
+    if rows.value is not None:
+        last_value = model.step(params, memory, obs)[0].value.astype(jnp.float32)
     trajectory = _batch_major(rows, last_value)
     history = rollout.history
-    if model.lookback:
+    history_length = history.obs.shape[1]
+    if history_length:
         history = jax.tree.map(
-            lambda prev, new: jnp.concatenate((prev, new), axis=1)[
-                :, -model.lookback :
-            ],
+            lambda prev, new: jnp.concatenate((prev, new), axis=1)[:, -history_length:],
             history,
             History(trajectory.obs, trajectory.episode_id),
         )

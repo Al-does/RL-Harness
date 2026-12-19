@@ -12,7 +12,15 @@ from .gru import GRUActorCritic
 from .models import ActorCritic, MLPActorCritic, ModelOutput, evaluate_sequence
 from .ppo import PPO, PPOConfig, PPOState, make_ppo
 from .returns import discounted_returns, gae
-from .sac import SAC, SACBatch, SACConfig, SACState, make_sac
+from .sac import (
+    SAC,
+    SACBatch,
+    SACConfig,
+    SACState,
+    SACWindow,
+    StreamingSACState,
+    make_sac,
+)
 from .transformer import TransformerActorCritic
 
 __all__ = [
@@ -29,6 +37,8 @@ __all__ = [
     "SACBatch",
     "SACConfig",
     "SACState",
+    "SACWindow",
+    "StreamingSACState",
     "Trajectory",
     "TransformerActorCritic",
     "collect_episodes",
