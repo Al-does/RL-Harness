@@ -173,7 +173,7 @@ episode-count sampling, complete-episode batch mode, and observed episode ending
 raise errors instead of hanging or silently reporting partial returns. Selection
 is not inferred from any environment's config keys.
 
-Verify with `uv run pytest -q tests/test_env_runners.py tests/test_architecture.py`.
+Verify with `uv run pytest -q tests/legacy/test_env_runners.py tests/test_architecture.py`.
 The tests reproduce upstream retention, check recurrent-array reclamation across
 repeated samples with/without metrics polling, and preserve standard finite-task
 metrics. Recheck this private-cache workaround when upgrading the pinned Ray.

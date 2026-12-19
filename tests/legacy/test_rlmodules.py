@@ -10,9 +10,11 @@ from ray.rllib.core.columns import Columns
 
 from learners.models import (
     MLPModel,
+    MLPModelConfig,
     NextTokenAuxHead,
     StateAuxHead,
     TransformerModel,
+    TransformerModelConfig,
 )
 
 
@@ -40,14 +42,14 @@ def make_module(
     module_class=TransformerModel,
     mixin_config=None,
 ):
-    model_config = {
-        "context_len": CONTEXT_LENGTH,
-        "d_model": 32,
-        "n_layers": 2,
-        "n_heads": 2,
-        "max_seq_len": 5,
-        **(mixin_config or {}),
-    }
+    model_config = TransformerModelConfig(
+        context_len=CONTEXT_LENGTH,
+        d_model=32,
+        n_layers=2,
+        n_heads=2,
+        max_seq_len=5,
+    ).to_dict()
+    model_config.update(mixin_config or {})
     return module_class(
         observation_space=gym.spaces.Box(
             -5.0,
@@ -209,6 +211,13 @@ def test_grad_checkpointing_matches_plain_forward_and_backward():
             ), name
 
 
+def test_model_configs_validate_component_constraints():
+    with pytest.raises(ValueError, match="divisible"):
+        TransformerModelConfig(d_model=30, n_heads=4)
+    with pytest.raises(ValueError, match="positive widths"):
+        MLPModelConfig(hidden_dims=())
+
+
 def test_base_outputs_and_head_mixins_compose_cooperatively():
     base = make_module(gym.spaces.Discrete(3))
     state = initial_state(base)
@@ -218,6 +227,7 @@ def test_base_outputs_and_head_mixins_compose_cooperatively():
     }
     base_output = base._forward_train(batch)
     assert Columns.ACTION_DIST_INPUTS in base_output
+    assert Columns.EMBEDDINGS in base_output
     assert NEXT_TOKEN_LOGITS not in base_output
 
     composed = make_module(
@@ -242,7 +252,7 @@ def test_auxiliary_head_is_training_only_and_gradients_reach_encoder():
     module = make_module(
         gym.spaces.Box(-5.0, 5.0, (2,), np.float32),
         module_class=TransformerWithNextTokenAux,
-        mixin_config={"next_token_aux": {"num_classes": 3}},
+        mixin_config={"next_token_aux": {"num_classes": 4}},
     )
     observations = torch.zeros(2, 5, OBS_DIM)
     observations[:, :, 0] = 1.0
@@ -250,6 +260,7 @@ def test_auxiliary_head_is_training_only_and_gradients_reach_encoder():
     output = module._forward_train(
         {Columns.OBS: observations, Columns.STATE_IN: state}
     )
+    assert output[NEXT_TOKEN_LOGITS].shape == (2, 5, 4)
     next_tokens = observations[:, 1:, :3]
     targets = next_tokens.argmax(dim=-1)
     valid = next_tokens.sum(dim=-1) > 0.5

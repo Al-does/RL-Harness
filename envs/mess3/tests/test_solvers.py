@@ -22,6 +22,16 @@ from envs.mess3.solvers.stateguess_analytic import best_memoryless, joint_state_
 BETA, WMAX = 4.0, 5.0
 
 
+@pytest.fixture(scope="module")
+def stack2():
+    return solve_stack2(BETA, WMAX, delay=1)
+
+
+@pytest.fixture(scope="module")
+def delayed_ceiling():
+    return solve_belief_vi(BETA, WMAX, delay=1, polish=False)
+
+
 class TestOracle:
     def test_known_good_value(self):
         u = solve_oracle_unconstrained(BETA)
@@ -51,16 +61,14 @@ class TestReactiveFamily:
         r = solve_reactive(BETA, WMAX, delay=1)
         assert r.value == pytest.approx(0.192, abs=2e-3)
 
-    def test_stack2_at_least_prior_round(self):
-        s2 = solve_stack2(BETA, WMAX, delay=1)
-        assert s2.value >= 0.295 - 1e-3
-        assert s2.value == pytest.approx(0.3055, abs=2e-3)  # this round's optimum
+    def test_stack2_at_least_prior_round(self, stack2):
+        assert stack2.value >= 0.295 - 1e-3
+        assert stack2.value == pytest.approx(0.3055, abs=2e-3)
 
-    def test_ordering_constant_reactive_stack2(self):
+    def test_ordering_constant_reactive_stack2(self, stack2):
         c = solve_constant(BETA, WMAX)
         r = solve_reactive(BETA, WMAX, delay=1)
-        s2 = solve_stack2(BETA, WMAX, delay=1)
-        assert c.value <= r.value + 1e-9 <= s2.value + 1e-9
+        assert c.value <= r.value + 1e-9 <= stack2.value + 1e-9
 
     def test_delay0_reactive_beats_delay1(self):
         r1 = solve_reactive(BETA, WMAX, delay=1)
@@ -69,20 +77,16 @@ class TestReactiveFamily:
 
 
 class TestBeliefVI:
-    def test_known_good_ceiling(self):
-        sol = solve_belief_vi(BETA, WMAX, delay=1, polish=False)
-        assert sol.rho == pytest.approx(0.381, abs=1.5e-3)
+    def test_known_good_ceiling(self, delayed_ceiling):
+        assert delayed_ceiling.rho == pytest.approx(0.381, abs=1.5e-3)
 
-    def test_ceiling_between_stack2_and_oracle(self):
-        sol = solve_belief_vi(BETA, WMAX, delay=1, polish=False)
-        s2 = solve_stack2(BETA, WMAX, delay=1)
+    def test_ceiling_between_stack2_and_oracle(self, stack2, delayed_ceiling):
         o = solve_oracle_box(BETA, WMAX)
-        assert s2.value < sol.rho < o.rho
+        assert stack2.value < delayed_ceiling.rho < o.rho
 
-    def test_delay0_ceiling_higher(self):
-        d1 = solve_belief_vi(BETA, WMAX, delay=1, polish=False)
+    def test_delay0_ceiling_higher(self, delayed_ceiling):
         d0 = solve_belief_vi(BETA, WMAX, delay=0, polish=False)
-        assert d0.rho > d1.rho + 0.01
+        assert d0.rho > delayed_ceiling.rho + 0.01
 
     def test_grid_refinement_stability(self):
         lo = solve_belief_vi(BETA, WMAX, delay=1, n_grid=80, polish=False)
@@ -117,10 +121,10 @@ class TestMonteCarloCrossChecks:
         res = mc_env_a(oracle_policy(b.W), BETA, WMAX, delay=1, n_steps=1_000_000)
         assert abs(res.mean - b.rho) < 4 * res.se + 1e-3
 
-    def test_belief_vi_mc(self):
+    def test_belief_vi_mc(self, delayed_ceiling):
         from envs.mess3.solvers.mc import belief_vi_policy, mc_env_a
 
-        sol = solve_belief_vi(BETA, WMAX, delay=1, polish=False)
+        sol = delayed_ceiling
         res = mc_env_a(belief_vi_policy(sol), BETA, WMAX, delay=1, n_steps=1_000_000)
         # Nearest-grid lattice policy is slightly suboptimal: below rho, close.
         assert res.mean < sol.rho + 3 * res.se
