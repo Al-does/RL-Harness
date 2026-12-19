@@ -429,7 +429,8 @@ def upload_run_artifacts(
         config=resolved,
         client=s3,
         kind="artifact",
-        jax_checkpoints=context.upload_artifacts is True,
+        # Final uploads must be recoverable even without incremental publication.
+        jax_checkpoints=True,
     )
 
     # Upload compact results (JSON, plots, manifests, provenance) under a

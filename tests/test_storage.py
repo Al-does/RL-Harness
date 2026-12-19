@@ -407,6 +407,23 @@ def test_jax_incremental_upload_requires_explicit_opt_in(tmp_path, store, policy
     assert store.uploads == []
 
 
+def test_jax_default_final_upload_is_recoverable(tmp_path, store):
+    context = make_context(tmp_path)
+    result = run_jax(
+        context,
+        init=lambda key: key,
+        update=lambda key: (key, {}),
+        env_steps_per_update=1,
+        target_env_steps=1,
+    )
+    assert store.uploads == []
+    assert maybe_upload_run_artifacts(context)["status"] == "completed"
+    prefix = "dev/condition/run/checkpoints/step_000000000001"
+    recovered = download_jax_checkpoint(prefix, tmp_path / "resume")
+    original = result.checkpoints[-1]
+    assert (recovered / "state.bin").read_bytes() == (original / "state.bin").read_bytes()
+
+
 def test_jax_retry_repairs_only_stale_objects(tmp_path, store):
     context = make_context(tmp_path, upload_artifacts=True)
     run_jax(
