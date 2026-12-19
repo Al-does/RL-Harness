@@ -38,8 +38,37 @@ Experiment repos declare an editable path dependency:
 rl-harness = { path = "../rl-harness", editable = true }
 ```
 
-Until the API stabilizes, everyone tracks library `main` (pull often). Run
-manifests record the library commit SHA (and package version later).
+## Choosing a harness revision
+
+Use `main` or a feature branch for development. For a repeatable run, pin
+both repositories. The editable dependency loads the sibling checkout, so
+`uv.lock` alone cannot select a harness commit. Run manifests record both
+commits, dirty flags and the installed library version. Commit local changes
+before recording a run you intend to reproduce.
+
+From a clean experiment checkout at the matching revision, select a release
+or the exact `git.library.commit` from the run manifest. For example, the
+RLlib and Tune baseline is `v0.1.0`:
+
+```bash
+git -C ../rl-harness fetch origin --tags
+git -C ../rl-harness switch --detach v0.1.0
+uv sync --locked
+```
+
+For a remote launch, resolve the tag to a commit with
+`git -C ../rl-harness rev-parse 'v0.1.0^{commit}'` and pass that SHA to
+`--library-commit`. To resume development, switch both checkouts back to
+their development branches and sync again.
+
+## Releases
+
+Commit freely between releases. During 0.x, bump the minor version for a
+new runtime or breaking API change and the patch version for compatible
+fixes. Update the package version in `pyproject.toml` and run `uv lock` in
+the harness and each adopting experiment repo. Once the release revision
+lands on `main`, create an annotated `vX.Y.Z` tag on that commit. Keep
+published tags fixed so prior studies retain their reference point.
 
 ## Who commits where
 

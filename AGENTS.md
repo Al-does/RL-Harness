@@ -80,8 +80,9 @@ RLlib extension points. Use mixins only for cooperative framework hooks.
   required compact results before teardown.
 - For legacy runs use public RLlib checkpoint APIs and avoid private component
   attributes.
-- Run manifests record both the experiment-repo commit and this library's
-  commit (and package version when tagged).
+- Run manifests record both Git commits and the installed library version.
+  For reproduction, use the recorded revisions and the experiment lockfile.
+  See `docs/multi_repo.md` for release tags.
 
 ## Analysis
 
