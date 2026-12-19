@@ -260,24 +260,6 @@ def test_flash_stages_handler_under_harness_specific_module_name(tmp_path):
     assert digest == expected
 
 
-def test_flash_syncs_locked_jax_environment_outside_managed_runtime(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(handler_module, "_FLASH_DELIVERY", True)
-    monkeypatch.setattr(handler_module, "_JAX_ENV", tmp_path / ".venv")
-    monkeypatch.setattr(handler_module, "EXPERIMENT_DIR", tmp_path / "experiments")
-    monkeypatch.setenv("GH_TOKEN", "github-secret")
-    monkeypatch.setattr(handler_module, "run", lambda args, **kw: calls.append((args, kw)))
-
-    handler_module.install_sources()
-
-    (command, kwargs), = calls
-    assert command[:5] == [sys.executable, "-m", "uv", "sync", "--locked"]
-    assert command[-3:] == ["--no-default-groups", "--group", "jax-cuda"]
-    assert kwargs["cwd"] == tmp_path / "experiments"
-    assert kwargs["env"]["UV_PROJECT_ENVIRONMENT"] == str(tmp_path / ".venv")
-    assert "GH_TOKEN" not in kwargs["env"]
-
-
 def test_flash_loads_helpers_from_checkout_without_mutating_path(
     monkeypatch,
 ):

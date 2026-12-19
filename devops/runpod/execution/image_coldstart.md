@@ -4,17 +4,11 @@
 
 Pods image (`devops/runpod/pods/Dockerfile`):
 
-1. `ubuntu:24.04` + ca-certificates, curl, git, openssh-server, tini
-2. uv-managed Python 3.13 venv
-3. Pinned `ray[rllib]`, `torch` (CUDA 13 wheel), `gymnasium`, matplotlib,
-   scipy, boto3, mlflow-skinny
-4. Tiny final `COPY` of `container_entrypoint.py` only
-
-Legacy Serverless image (`devops/serverless/Dockerfile`):
-
-1. `FROM` the digest-pinned Pods image
-2. `uv pip install runpod`
-3. `COPY` handler only
+1. Digest-pinned Python 3.13 and uv, Git, OpenSSH and tini.
+2. B2 and MLflow clients for the runner.
+3. The entrypoint and results publisher. At startup, the runner checks out
+   both projects and installs the locked `jax-cuda` group into the experiment
+   virtual environment.
 
 JAX Serverless image (`devops/serverless/Dockerfile.jax`):
 
@@ -25,8 +19,8 @@ JAX Serverless image (`devops/serverless/Dockerfile.jax`):
 
 ## What dominates cold start
 
-- Torch CUDA 13 runtime libraries are the large layer. Starting from Ubuntu
-  (instead of a PyTorch CUDA base) already avoids duplicating CUDA stacks.
+- Serverless pulls CUDA 13 wheels in the dependency layer. Pods and Flash
+  download the locked training environment at startup.
 - Provider image pull/extract happens while job status remains `IN_QUEUE`, which
   previously looked like capacity queueing.
 - Recreating a disposable endpoint on every retry forced a fresh pull.
@@ -38,11 +32,10 @@ JAX Serverless image (`devops/serverless/Dockerfile.jax`):
 2. **Endpoint reuse** — `--reuse-endpoint` and optional retain-on-retryable-
    failure avoid repeating 12–25 minute pulls for safe retries.
 3. **Flashboot kept on** — already required in endpoint policy.
-4. **Handler/entrypoint stay last COPY** — code edits do not rebuild Torch.
-5. **No baked experiment/harness source** — clones exact SHAs at bootstrap.
-6. **Automatic Serverless→Pods fallback** — when cold-start/queue fails and
-   `--fallback pods` is set, spend moves to the working Pods path instead of
-   looping Serverless pulls.
+4. **Copy handler and entrypoint last** so code edits reuse dependency layers.
+5. **Clone exact SHAs** at bootstrap for both experiment and harness source.
+6. **Automatic Serverless to Pods fallback** uses a separate JAX Pod image.
+   Pass `--fallback pods --pod-image "$POD_IMAGE"` for retryable failures.
 
 ## Further options (not enabled by default)
 

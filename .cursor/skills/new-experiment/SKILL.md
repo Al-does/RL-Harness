@@ -36,7 +36,7 @@ Before implementation, write down:
 - environment, observation/action semantics, and reward;
 - algorithm, model, Learner, and objectives;
 - controls and baselines;
-- fixed seed policy or Tune seed search space;
+- seed policy and independent evaluation streams;
 - training budget and stopping metric;
 - success/failure metrics and analysis;
 - required checkpoints and compact outputs;
@@ -61,9 +61,9 @@ Ownership (two repos — never mix them in one commit):
 | Concern | Repository | Location |
 |---|---|---|
 | Complete recipe, budget, seed policy, condition-specific classes/adapters | personal experiment repo | `experiments/` |
-| Gymnasium simulation, validated env config, domain solvers/targets | `rl-harness` | `envs/` |
+| JAX simulation, Gymnasium adapters, validated env config, domain solvers/targets | `rl-harness` | `envs/` |
 | Reusable model, encoder, head, collector or learner update | `rl-harness` | `learners/` |
-| Reusable tensor objective or cooperative Learner mixin | `rl-harness` | `losses/` |
+| Reusable JAX objective or auxiliary head | `rl-harness` | `losses/` |
 | Generic checkpoint, rollout, probe, metric, aggregation, plotting operation | `rl-harness` | `analysis/` |
 | Runtime context, artifacts, hardware, device preflight, generic runners, CLI | `rl-harness` | `harness/` |
 | Remote execution and infrastructure | `rl-harness` | `devops/` |
@@ -151,90 +151,8 @@ and fixed-shape arrays through the compiled rollout and update. Keep host
 IO outside the update. Record compatibility-sensitive settings in metadata
 and select the checkpoint steps and model snapshot the analysis requires.
 
-### Historical RLlib recipes
-
-Use an experiment environment with `rl-harness[legacy]`. The runner configures
-Ray. Apply the selected hardware profile to the `AlgorithmConfig` resources.
-
-Adapt this shape; do not copy placeholder science:
-
-```python
-from ray import tune
-from ray.rllib.algorithms.ppo import PPOConfig
-from ray.rllib.core.rl_module.rl_module import RLModuleSpec
-
-from harness.context import RunContext
-from harness.hardware import PROFILES, resolve_env_runners
-from harness.runners import run_tune
-
-TOTAL_ENV_STEPS = ...
-SMOKE_ENV_STEPS = ...
-ENV_CONFIG = {...}
-MODEL_CONFIG = {...}
-
-
-def build_config(context: RunContext) -> PPOConfig:
-    profile = context.hardware or PROFILES["cpu"]
-    config = (
-        PPOConfig()
-        .environment(MyEnv, env_config=ENV_CONFIG)
-        .training(
-            # Explicit scientific PPO settings.
-            ...
-        )
-        .rl_module(
-            rl_module_spec=RLModuleSpec(
-                module_class=MyModule,
-                model_config=MODEL_CONFIG,
-            )
-        )
-        .debugging(seed=context.seed)
-    )
-    return (
-        config
-        .env_runners(
-            num_env_runners=(
-                0
-                if context.smoke
-                else resolve_env_runners(profile, default=4)
-            ),
-            num_envs_per_env_runner=(
-                1 if context.smoke else profile.num_envs_per_env_runner
-            ),
-            num_gpus_per_env_runner=(
-                0 if context.smoke else profile.num_gpus_per_env_runner
-            ),
-        )
-        .learners(
-            num_gpus_per_learner=(
-                1 if profile.learner_device == "cuda" else 0
-            )
-        )
-    )
-
-
-def run(context: RunContext):
-    target = SMOKE_ENV_STEPS if context.smoke else TOTAL_ENV_STEPS
-    return run_tune(
-        build_config(context),
-        context,
-        stop={"env_runners/num_env_steps_sampled_lifetime": target},
-        run_config_kwargs={
-            "checkpoint_config": tune.CheckpointConfig(
-                num_to_keep=1,
-                checkpoint_at_end=True,
-            ),
-        },
-    )
-```
-
-Return a new `AlgorithmConfig` from every `build_config` call. Define custom
-RLModule/Learner leaves and Tune-serialized callables at module scope so Ray
-workers can import them.
-
-Use `run_algorithm` for a direct RLlib loop. Do not copy an
-`algorithm.train()` loop into the experiment. Supervised, offline, and custom
-workflows may implement their own loop in the experiment family.
+For a historical run, use the recorded pair of revisions or matching
+`legacy-rllib` tags with their lockfile and instructions.
 
 ## 7. Results, artifacts, and checkpoints
 
@@ -242,17 +160,16 @@ Write:
 
 - compact JSON/CSV summaries, findings, tables, and figures to
   `context.results_dir`;
-- JAX state and model snapshots, Tune trees, `.pt` files, raw rollouts, event files, and
+- JAX state and model snapshots, raw rollouts, event files, and
   large logs to `context.artifacts_dir`.
 
 Use `RunArtifacts` for standard paths and records. For JAX, check initial,
 intermediate and final checkpoints and test resume with the same seed and
 recipe metadata. Use `harness.jax_checkpoints` for recovery and model reads.
 
-For legacy RLlib analysis needing learning-time checkpoints, follow
-`docs/checkpoint_strategy.md`. A final-only checkpoint is insufficient for
-N-init or training curves, while `num_to_keep` alone cannot create a step-zero
-checkpoint.
+See `docs/checkpoint_strategy.md` for longitudinal analysis. Choose
+absolute environment-step thresholds in the recipe. Use the actual steps
+recorded in each checkpoint for plots.
 
 Remote artifacts are ephemeral. A self-destructing run must produce every
 required compact result before teardown.
@@ -279,8 +196,7 @@ required.
 At minimum:
 
 1. Import the experiment normally (from the experiment repo).
-2. Verify initialization, update shapes and finite metrics. For RLlib,
-   build two configs and confirm they are distinct.
+2. Verify initialization, update shapes and finite metrics.
 3. Assert seed/resource/smoke settings.
 4. If you changed `rl-harness`, run focused library tests with inline fixtures.
 5. Run one real smoke path through the actual extension point.
@@ -306,36 +222,23 @@ library checkout. The Vast `--run` command executes inside the activated,
 pre-synced `.venv` on the box; do **not** prefix that remote command with
 `uv run` (local Mac provisioning still uses `uv run --group devops ...`).
 
-For legacy changes, add `--extra legacy` to the library's `uv run`. In an
-experiment repo providing a legacy group, use `uv run --locked --group legacy`
-and pass `--runtime legacy` to the CLI.
-After Tune, inspect `tune_summary.json` and verify every trial status. Do not
-infer trial success solely from the outer process exit status.
+Check the final run manifest, step count, checkpoint metadata and compact
+results. For remote work verify publication, durability and teardown.
 
 ## Common gotchas
 
 - Do not import a named experiment or environment from `harness/`.
 - Do not put a trainer, result path, algorithm, phase, or gate in `envs/`.
 - Do not add arbitrary scientific CLI flags; edit or create a recipe.
-- Do not mutate a module-level `AlgorithmConfig`; build a fresh one.
-- Do not mirror RLlib configuration in a new dataclass or DSL.
 - Do not create every model × head × loss × algorithm combination in
   `learners/`; keep one-off leaf compositions in `experiment.py`.
-- Cooperative Learner mixins come before the RLlib base class and must call
-  `super()` (except `ConfigurableOptimizerMixin`, which replaces the base
-  optimizer setup and must not call `super().configure_optimizers_for_module`).
-- Non-default optimizers: compose `ConfigurableOptimizerMixin` and set
-  `optimizer/type` / `optimizer/kwargs` on `learner_config_dict` (see
-  `learners/AGENTS.md`).
 - Keep forward/loss hot paths on-device: no `.cpu()`, `.numpy()`, or `.item()`.
   Offline analysis and checkpoint serialization may transfer to CPU.
 - Domain target extraction does not belong in a generic loss.
 - Generic tests use inline fixtures. Named experiment execution belongs in
   experiment smoke/integration tests.
-- `--resume-from` is interpreted by the recipe: a Tune experiment directory,
-  Algorithm checkpoint, or analysis input are different things. Document the
-  expected kind.
-- Tune checkpoint pruning can silently remove the history needed for analysis.
+- Pass a full JAX checkpoint directory to `--resume-from` and write the
+  continuation to a new run directory.
 - Full checkpoints and raw rollouts never belong under tracked `results/`.
 - A remote self-destruct discards ignored artifacts; analyze before teardown.
 - Avoid `sys.path` mutation. Install/import the project normally.
