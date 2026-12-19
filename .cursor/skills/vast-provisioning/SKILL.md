@@ -18,9 +18,8 @@ run a command in `tmux`.
 > soon as you're done. See [Max-age cap](#max-age-cap-hard-cost-backstop).
 
 > **COST WARNING:** boxes bill hourly the moment they reach `running`, and
-> storage bills from creation. **ALWAYS** `destroy` boxes when done. `state.json`
-> + `destroy --all` is the backstop. Never leave this task without confirming
-> no boxes remain (`status`, or check <https://console.vast.ai/instances/>).
+> storage bills from creation. Track each instance ID from this session.
+> Use `destroy --id <your-id>` when done and verify teardown with `status`.
 
 > **DO NOT TAKE OVER ANOTHER AGENT'S BOX:** multiple Cursor agents (or git
 > worktrees) can run on the same Mac against the same vast.ai account. Each
@@ -148,7 +147,7 @@ Substitute the experiment's dotted leaf module for `MODULE`.
 
 ## JAX is installed by default
 
-Bootstrap runs `uv sync --group jax-cuda` and checks that JAX can use the
+Bootstrap runs `uv sync --locked --group jax-cuda` and checks that JAX can use the
 GPU. See `/root/uv_sync.log` and
 `UV_SYNC_GROUPS` in `devops/vast/config.py`. Check that the selected
 experiment ref defines the requested groups.

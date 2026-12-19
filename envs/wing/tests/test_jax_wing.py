@@ -2,18 +2,16 @@
 
 from dataclasses import replace
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from envs.hmm import TransitionEvent, compose_hmm_factors, condition_edge
+from envs.hmm.jax_env import JaxControlledHMMEnv
 from envs.wing import wing_model
+from envs.wing.jax_env import make_wing_env, wing_task
 from envs.wing.tasks.reward_state import WingRewardTask
-
-jax = pytest.importorskip("jax")
-import jax.numpy as jnp  # noqa: E402
-
-from envs.hmm.jax_env import JaxControlledHMMEnv  # noqa: E402
-from envs.wing.jax_env import make_wing_env, wing_task  # noqa: E402
 
 
 @pytest.mark.parametrize("strength,factors", [(0.15, (0,)), (1.0, (0, 1))])

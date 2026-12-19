@@ -4,17 +4,16 @@ import json
 from dataclasses import replace
 from typing import NamedTuple
 
+import jax
+import jax.numpy as jnp
 import numpy as np
+import optax
 import pytest
 
 from harness import RunContext
 from harness.artifacts import RunArtifacts
-
-jax = pytest.importorskip("jax")
-jnp = pytest.importorskip("jax.numpy")
-
-from harness.jax_checkpoints import load_model_snapshot, read_checkpoint_metadata  # noqa: E402
-from harness.jax_runner import run_jax  # noqa: E402
+from harness.jax_checkpoints import load_model_snapshot, read_checkpoint_metadata
+from harness.jax_runner import run_jax
 
 
 def _context(root, **kwargs):
@@ -50,7 +49,6 @@ def test_runner_uses_all_seed_words(tmp_path, impl):
 
 
 def test_interrupted_resume_restores_optimizer_keys_and_curves(tmp_path):
-    optax = pytest.importorskip("optax")
     optimizer = optax.adam(0.01)
 
     class State(NamedTuple):

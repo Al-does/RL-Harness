@@ -2,9 +2,12 @@
 
 import gymnasium as gym
 from gymnasium.utils.env_checker import check_env
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from envs.jax_gym import JaxGymEnv
 from envs.rocksample import (
     Action,
     Observation,
@@ -12,12 +15,7 @@ from envs.rocksample import (
     check_action,
     sensor_efficiency,
 )
-
-jax = pytest.importorskip("jax")
-import jax.numpy as jnp  # noqa: E402
-
-from envs.jax_gym import JaxGymEnv  # noqa: E402
-from envs.rocksample.jax_env import JaxRockSampleEnv  # noqa: E402
+from envs.rocksample.jax_env import JaxRockSampleEnv
 
 
 def test_scripted_trajectory_matches_gym_and_exits_on_last_step():

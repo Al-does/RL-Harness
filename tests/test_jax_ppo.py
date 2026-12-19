@@ -3,19 +3,17 @@
 import json
 from typing import NamedTuple
 
+import jax
+import jax.numpy as jnp
 import numpy as np
+import optax
 import pytest
 
-jax = pytest.importorskip("jax")
-optax = pytest.importorskip("optax")
-
-import jax.numpy as jnp  # noqa: E402
-
-from harness import RunContext  # noqa: E402
-from harness.artifacts import RunArtifacts  # noqa: E402
-from harness.jax_checkpoints import load_model_snapshot  # noqa: E402
-from harness.jax_runner import run_jax  # noqa: E402
-from learners.jax import (  # noqa: E402
+from harness import RunContext
+from harness.artifacts import RunArtifacts
+from harness.jax_checkpoints import load_model_snapshot
+from harness.jax_runner import run_jax
+from learners.jax import (
     GRUActorCritic,
     MLPActorCritic,
     ModelOutput,
@@ -29,7 +27,7 @@ from learners.jax import (  # noqa: E402
     initial_rollout,
     make_ppo,
 )
-from losses.jax import (  # noqa: E402
+from losses.jax import (
     Categorical,
     action_log_prob,
     clipped_policy_loss,

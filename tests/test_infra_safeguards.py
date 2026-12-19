@@ -619,10 +619,10 @@ def test_uv_sync_groups_reject_names_unsafe_for_the_remote_shell(group):
 @pytest.mark.parametrize(
     ("groups", "expected"),
     [
-        (None, "uv sync"),
-        ("", "uv sync"),
-        ("jax-cuda", "uv sync --group jax-cuda"),
-        ("jax-cuda,dev", "uv sync --group jax-cuda --group dev"),
+        (None, "uv sync --locked"),
+        ("", "uv sync --locked"),
+        ("jax-cuda", "uv sync --locked --group jax-cuda"),
+        ("jax-cuda,dev", "uv sync --locked --group jax-cuda --group dev"),
     ],
 )
 def test_bootstrap_turns_uv_groups_into_group_flags(groups, expected):
@@ -631,9 +631,7 @@ def test_bootstrap_turns_uv_groups_into_group_flags(groups, expected):
     ).read_text()
     assert 'uv sync "${UV_SYNC_ARGS[@]}" > >(tee -a "$UV_LOG") 2>&1 &' in bootstrap
     assert 'fail "uv sync ${UV_SYNC_ARGS[*]} failed (exit $sync_rc)"' in bootstrap
-    snippet = "UV_SYNC_ARGS=()" + bootstrap.split("UV_SYNC_ARGS=()", 1)[1].split(
-        "log ", 1
-    )[0]
+    snippet = bootstrap[bootstrap.index("UV_SYNC_ARGS="):].split("log ", 1)[0]
     env = {"PATH": os.environ["PATH"]}
     if groups is not None:
         env["VAST_UV_SYNC_GROUPS"] = groups

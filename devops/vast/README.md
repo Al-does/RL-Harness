@@ -68,8 +68,8 @@ uv run --group devops python -m devops.vast.provision up -n 1 \
 # Destroy any tracked box older than the max-age cap (local backstop; cron this)
 uv run --group devops python -m devops.vast.provision reap --yes
 
-# Tear everything down
-uv run --group devops python -m devops.vast.provision destroy --all
+# Tear down this run’s instance
+uv run --group devops python -m devops.vast.provision destroy --id <instance-id>
 ```
 
 `up` is the default subcommand, so `... provision -n 2 --dry-run` also works.
@@ -185,7 +185,7 @@ replaced from the remaining pool. On-box `uv sync` also fails after
 
 ## JAX-ready by default (`UV_SYNC_GROUPS`)
 
-Bootstrap runs `uv sync --group jax-cuda` in the experiment repo (logged to
+Bootstrap runs `uv sync --locked --group jax-cuda` in the experiment repo (logged to
 `/root/uv_sync.log`). The group list comes from `UV_SYNC_GROUPS` in
 `config.py`, forwarded as `VAST_UV_SYNC_GROUPS`. Bootstrap runs the harness's
 compiled GPU probe with the synced interpreter before marking the box ready.

@@ -136,7 +136,7 @@ SYNC_TIMEOUT="${VAST_UV_SYNC_TIMEOUT_S:-1200}"
 STALL_S="${VAST_UV_SYNC_STALL_S:-480}"
 UV_LOG="/root/uv_sync.log"
 : > "$UV_LOG"
-UV_SYNC_ARGS=()
+UV_SYNC_ARGS=(--locked)
 IFS=', ' read -r -a UV_GROUPS <<< "${VAST_UV_SYNC_GROUPS:-}"
 for group in "${UV_GROUPS[@]}"; do
     [ -n "$group" ] && UV_SYNC_ARGS+=(--group "$group")
