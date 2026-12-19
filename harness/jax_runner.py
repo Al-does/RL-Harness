@@ -15,6 +15,7 @@ import jax.numpy as jnp
 from harness.artifacts import RunArtifacts, record_result, update_run_manifest
 from harness.context import RunContext
 from harness.jax_checkpoints import restore_checkpoint, save_checkpoint
+from harness.seeding import seed_sequence_to_int
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,12 +103,10 @@ def run_jax(
             schedule.setdefault(boundary, []).append(threshold)
 
     start = perf_counter()
-    # With x64 disabled JAX truncates Python seeds to their low 32 bits.
-    high, low = divmod(seed, 2**32)
-    key = jax.random.key(low)
-    while high:
-        high, word = divmod(high, 2**32)
-        key = jax.random.fold_in(key, word)
+    # Seed once at full width. Repeated fold_in calls can cancel under unsafe_rbg.
+    key_seed = seed if seed < 2**64 else seed_sequence_to_int(seed, bits=64)
+    with jax.enable_x64(True):
+        key = jax.random.key(jnp.uint64(key_seed))
     state = init(key)
     updates = 0
     checkpoints = []

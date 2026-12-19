@@ -29,7 +29,8 @@ def _rows(context):
     return rows
 
 
-def test_runner_uses_all_seed_words(tmp_path):
+@pytest.mark.parametrize("impl", ["threefry2x32", "unsafe_rbg"])
+def test_runner_uses_all_seed_words(tmp_path, impl):
     def key_data(seed):
         run = run_jax(
             _context(tmp_path / str(seed), seed=seed),
@@ -40,11 +41,12 @@ def test_runner_uses_all_seed_words(tmp_path):
         )
         return jax.random.key_data(run.state)
 
-    with jax.enable_x64(False):
+    with jax.default_prng_impl(impl), jax.enable_x64(False):
         base = key_data(42)
         np.testing.assert_array_equal(base, jax.random.key_data(jax.random.key(42)))
         assert not np.array_equal(base, key_data(42 + 2**32))
-        assert not np.array_equal(base, key_data(42 + 2**64))
+        assert not np.array_equal(base, key_data(42 + 2**32 + 2**64))
+        assert not np.array_equal(base, key_data(2**64 - 1))
 
 
 def test_interrupted_resume_restores_optimizer_keys_and_curves(tmp_path):
