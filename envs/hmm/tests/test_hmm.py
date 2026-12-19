@@ -8,6 +8,7 @@ from typing import Any
 import gymnasium as gym
 import numpy as np
 import pytest
+from gymnasium.utils.env_checker import check_env
 
 from envs.hmm import (
     ActionDecision,
@@ -441,7 +442,7 @@ def test_only_first_episode_length_can_be_randomized(make_env):
                 return length
         raise AssertionError("episode did not truncate")
 
-    # RLlib may reset once to apply a worker seed before sampling starts.
+    # A reset used only for seeding must not consume the first sampled horizon.
     env.reset(seed=17)
     first_length = run_episode()
     assert 1 <= first_length <= episode_length
@@ -797,36 +798,12 @@ def test_edge_simulation_matches_joint_token_destination_probabilities():
         np.testing.assert_allclose(counts[action] / visits[action, :, None], expected, atol=0.02)
 
 
-@pytest.mark.parametrize("lifecycle", [{"episode_length": 8}, {"episode_length": None, "reset_emission": False}])
-def test_edge_hmm_rllib_env_runner_integration(lifecycle):
-    pytest.importorskip("ray")
-    from ray.rllib.algorithms.ppo import PPOConfig
-    from ray.rllib.env.single_agent_env_runner import SingleAgentEnvRunner
-
-    config = (
-        PPOConfig()
-        .environment(HMMEnv, env_config=edge_env_config(**lifecycle))
-        .env_runners(num_env_runners=0, rollout_fragment_length=16)
-        .rl_module(model_config={"fcnet_hiddens": [8]})
-    )
-    runner = SingleAgentEnvRunner(config=config)
-    try:
-        episodes = runner.sample(num_timesteps=16)
-        assert sum(len(episode) for episode in episodes) == 16
-        if lifecycle["episode_length"] is None:
-            first = episodes[0]
-            assert not first.is_terminated and not first.is_truncated
-            assert first.get_infos(-1)["transition_step"] == 15
-            following = runner.sample(num_timesteps=16)[0]
-            assert following.id_ == first.id_
-            assert not following.is_terminated and not following.is_truncated
-            assert following.get_infos(-1)["transition_step"] == 31
-            np.testing.assert_allclose(
-                following.get_infos(0)["belief_current"],
-                first.get_infos(-1)["belief_current"],
-            )
-    finally:
-        runner.stop()
+@pytest.mark.parametrize(
+    "lifecycle",
+    [{"episode_length": 8}, {"episode_length": None, "reset_emission": False}],
+)
+def test_edge_hmm_passes_gymnasium_checker(lifecycle):
+    check_env(HMMEnv(edge_env_config(**lifecycle)), skip_render_check=True)
 
 
 @pytest.mark.parametrize("edge", [False, True])
@@ -853,6 +830,7 @@ def test_no_reset_emission_starts_at_prior_and_clears_history(edge):
         for step in range(1100):
             obs, _, terminated, truncated, info = env.step(step % 2)
             assert not terminated and not truncated
+            assert info["transition_step"] == step
             assert info["raw_token_before"] is None if step == 0 else info["raw_token_before"] in (0, 1)
             token = info["raw_token_current"]
             if edge:

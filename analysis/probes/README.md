@@ -7,13 +7,11 @@ units and presentation used by Shai et al.,
 [Transformers represent belief state geometry in their residual stream](https://arxiv.org/abs/2405.15943),
 and makes checkpoint curves easy to read: lower is better and zero is exact.
 
-For transformer probes, use the post-final-LayerNorm embedding returned by
-`TransformerModel.encode_step` or `TransformerModel.encode_chunks`. Shai et
+For transformer probes, use the post-final-LayerNorm embedding exposed by
+`learners.jax.TransformerActorCritic` in `ModelOutput.features`. Shai et
 al.'s main result used the pre-final-LayerNorm `blocks.3.hook_resid_post`, but
 Supplementary Figure S1 reported slightly lower trained-model MSE after the
 final LayerNorm (approximately `0.0003` post-LN versus `0.0004` pre-LN).
-`encode_step_pre_final_norm` and `encode_chunks_pre_final_norm` retain the
-paper-main location as a separately named robustness control.
 
 MSE is not meaningful without its baseline and sampling distribution. Every
 probe result should therefore record:
@@ -242,10 +240,11 @@ the real probe.
 
 ### 5. True initialization and log-spaced checkpoints
 
-Probe a checkpoint saved after module initialization and before the first
-optimizer step, then iterations `1, 2, 4, 8, ...` and the final checkpoint.
+Probe the initialization checkpoint before the first optimizer step, then
+updates `1, 2, 4, 8, ...` and the final checkpoint. For `run_jax`, multiply
+each update number by `env_steps_per_update` to obtain `checkpoint_steps`.
 Keep target, representation, sampling distribution, fit budget, and evaluation
-budget fixed along the curve. See `docs/checkpoint_strategy.md`.
+budget fixed along the curve.
 
 Shai et al. showed multiple training checkpoints, which is an important
 control, but the earliest published MESS3 checkpoint had already trained; it
@@ -253,17 +252,18 @@ was not a true step-zero reference.
 
 ### 6. Post-final-LayerNorm default
 
-Use `encode_step` for rollout probes and `encode_chunks` for context batches.
-These return the same post-final-LayerNorm embedding consumed by policy and
-value heads. Shai et al.'s primary figures used the final-block residual before
-the final LayerNorm and unembedding, but Supplementary Figure S1 found that
+For rollout probes call `output, memory = model.step(params, memory, obs)`.
+For context batches call `output = model.sequence(params, obs, episode_ids)`.
+In both cases `output.features` gives the post-final-LayerNorm embedding
+consumed by the transformer heads. Shai et al.'s primary figures used the
+final-block residual before the final LayerNorm and unembedding, but
+Supplementary Figure S1 found that
 the post-LN representation was marginally more accurate (`~0.0003` MSE versus
 `~0.0004` pre-LN) while preserving the same qualitative geometry.
 
-Record the representation as `post_final_layer_norm`. Use
-`encode_step_pre_final_norm` or `encode_chunks_pre_final_norm` only for an
-explicit `pre_final_layer_norm` robustness control or exact reproduction of
-the paper's primary hook. Do not select between them using final test MSE.
+Record the representation as `post_final_layer_norm`. If an experiment
+adapter also extracts the final-block residual, label that robustness
+control `pre_final_layer_norm`. Do not select between them using final test MSE.
 
 ### 7. Optional concatenation across layers
 

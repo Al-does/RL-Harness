@@ -70,7 +70,7 @@ class TransformerActorCritic:
 
 
 def init_params(spec: TransformerActorCritic, key: jax.Array) -> dict:
-    """PyTorch-default (Kaiming-uniform) initialisation."""
+    """Initialise linear weights and biases uniformly within ±1/√fan_in."""
 
     d = spec.d_model
     keys = jax.random.split(key, 3 + 4 * spec.n_layers)
