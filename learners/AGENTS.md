@@ -80,7 +80,8 @@ params = load_model_snapshot(path, model.init(jax.random.key(0)))
 features = evaluate_sequence(model, params, obs, episode_ids).features
 ```
 
-For the GRU these are post-LayerNorm activations [batch, time, hidden_size].
+GRU features have shape [batch, time, hidden_size]. Widths above one use
+LayerNorm. A single unit exposes its raw hidden state to preserve the signal.
 Start each history at reset and change episode IDs at boundaries. Online
 `model.step` returns the same features and updated batch-leading memory.
 

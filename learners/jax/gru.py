@@ -15,7 +15,7 @@ class GRUActorCritic:
 
     Memory is [batch, layers, hidden_size]. The shared evaluate_sequence
     scan replays the episode from zero under the current parameters.
-    Features are the final layer's normalized hidden state.
+    Features are the final hidden state, normalized for widths above one.
     """
 
     obs_dim: int
@@ -43,8 +43,9 @@ class GRUActorCritic:
                 )
                 for layer in range(self.n_layers)
             ),
-            "final_norm": _layer_norm_params(width),
         }
+        if width > 1:
+            params["final_norm"] = _layer_norm_params(width)
         if self.with_value:
             params["value"] = _linear(keys[2], width, 1)
         return params
@@ -70,6 +71,7 @@ class GRUActorCritic:
             candidate = jnp.tanh(i_n + reset * h_n)
             x = (1 - update) * candidate + update * previous
             states.append(x)
-        features = _layer_norm(params["final_norm"], x)
+        # Centering a single activation would erase the entire recurrent signal.
+        features = _layer_norm(params["final_norm"], x) if self.hidden_size > 1 else x
         output = ModelOutput(*heads(params, features), features)
         return output, jnp.stack(states, axis=1)

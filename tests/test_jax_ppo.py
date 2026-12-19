@@ -120,6 +120,15 @@ def test_monte_carlo_returns_cut_on_ends_and_padding():
     np.testing.assert_allclose(returns, [[2, 2, 4, 10, 8], [4, 2, 0, 4, 4]])
 
 
+def test_single_unit_gru_preserves_the_scalar_signal():
+    model = GRUActorCritic(1, 2, hidden_size=1)
+    params = model.init(jax.random.key(42))
+    obs = jnp.array([[1.0], [-1.0]])
+    output, memory = model.step(params, model.initial_memory(2), obs)
+    np.testing.assert_array_equal(output.features, memory[:, -1])
+    assert not np.array_equal(output.logits[0], output.logits[1])
+
+
 def test_gru_applies_reset_to_recurrent_candidate_including_bias():
     model = GRUActorCritic(1, 2, hidden_size=2)
     params = model.init(jax.random.key(7))
