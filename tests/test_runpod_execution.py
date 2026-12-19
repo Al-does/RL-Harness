@@ -422,6 +422,7 @@ def test_serverless_cold_start_timeout_falls_back_to_pods(
         assert (pod_args.commit, pod_args.library_commit) == (SHA_A, SHA_B)
         assert pod_args.max_age == args.max_age
         assert pod_args.max_price == args.max_price
+        assert pod_args.disk == args.disk
         assert pod_args.forward_b2
         command = shlex.split(pod_args.run)
         if runtime:
@@ -439,6 +440,8 @@ def test_serverless_cold_start_timeout_falls_back_to_pods(
         "--yes",
         "--fallback",
         "pods",
+        "--disk",
+        "80",
         "--queue-timeout",
         "0.0001",
     )

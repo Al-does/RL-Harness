@@ -136,6 +136,8 @@ def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
         args.library_ref,
         "--max-price",
         str(args.max_price),
+        "--disk",
+        str(args.disk or cfg.DISK_GB),
         "--run",
         shlex.join(command),
         "--run-name",
