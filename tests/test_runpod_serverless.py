@@ -1378,8 +1378,10 @@ def test_handler_validates_actual_local_manifests_and_training_evidence(tmp_path
 def test_handler_requires_completed_jax_budget_and_uploaded_final_state(tmp_path):
     results = _write_handler_evidence(tmp_path)
     (results / "training_curves.jsonl").unlink()
-    argv = ["rl-harness", "experiments.test.experiment", "--upload-artifacts",
-            "--run-id", RUN_NAME]
+    argv = [
+        "rl-harness", "experiments.test.experiment", "--smoke", "--publish-smoke",
+        "--upload-artifacts", "--run-id", RUN_NAME,
+    ]
     path = results / "run_manifest.json"
     manifest = json.loads(path.read_text())
     manifest.update(

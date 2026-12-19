@@ -397,7 +397,7 @@ def _results_directory(
     run_name: str,
 ) -> Path:
     module_dir = experiment_dir.joinpath(*run_argv[1].split(".")[:-1])
-    if "--smoke" in run_argv:
+    if "--smoke" in run_argv and "--publish-smoke" not in run_argv:
         return module_dir / ".smoke" / run_name / "results"
     return module_dir / "results" / run_name
 
