@@ -8,13 +8,15 @@ from .collection import (
     collect_streaming,
     initial_rollout,
 )
+from .gru import GRUActorCritic
 from .models import ActorCritic, MLPActorCritic, ModelOutput, evaluate_sequence
 from .ppo import PPO, PPOConfig, PPOState, make_ppo
-from .returns import gae
+from .returns import discounted_returns, gae
 from .transformer import TransformerActorCritic
 
 __all__ = [
     "ActorCritic",
+    "GRUActorCritic",
     "History",
     "MLPActorCritic",
     "ModelOutput",
@@ -26,6 +28,7 @@ __all__ = [
     "TransformerActorCritic",
     "collect_episodes",
     "collect_streaming",
+    "discounted_returns",
     "evaluate_sequence",
     "gae",
     "initial_rollout",
