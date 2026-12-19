@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib.util import find_spec
 import json
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -356,7 +357,12 @@ def test_portable_checkpoint_loads_without_ray(tmp_path):
         assert torch.allclose(restored.linear.weight, module.linear.weight)
 
 
-def test_serverless_cold_start_timeout_falls_back_to_pods(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("runtime", ["", "--runtime jax", "--runtime=jax", "--runt jax"])
+def test_serverless_cold_start_timeout_falls_back_to_pods(
+    tmp_path, monkeypatch, capsys, runtime
+):
+    from devops.runpod.pods import provision as pods
+
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("RUNPOD_API_KEY", "api-secret")
     monkeypatch.setenv("GH_TOKEN", "github-secret")
@@ -406,26 +412,45 @@ def test_serverless_cold_start_timeout_falls_back_to_pods(tmp_path, monkeypatch,
 
     monkeypatch.setattr("devops.serverless.provision.time.time", fake_time)
     monkeypatch.setattr("devops.serverless.provision.time.sleep", lambda _s: None)
-    fallback_calls = []
 
-    def fake_fallback(args, cfg):
-        fallback_calls.append("pods")
+    def fake_pod_launch(pod_args, pod_cfg):
+        assert "delete" in calls
+        calls.append("pods")
+        assert (pod_args.image or pod_cfg.IMAGE) == pods.CONFIG.IMAGE
+        assert pod_cfg.EXPERIMENT_REPO_URL == cfg.EXPERIMENT_REPO_URL
+        assert pod_cfg.LIBRARY_REPO_URL == cfg.LIBRARY_REPO_URL
+        assert (pod_args.commit, pod_args.library_commit) == (SHA_A, SHA_B)
+        assert pod_args.max_age == args.max_age
+        assert pod_args.max_price == args.max_price
+        assert pod_args.disk == args.disk
+        assert pod_args.forward_b2
+        command = shlex.split(pod_args.run)
+        assert command[:5] == ["env", "-u", "GH_TOKEN", "-u", "RUNPOD_API_KEY"]
+        command = command[5:]
+        if runtime:
+            assert command[:6] == [
+                "/root/.local/bin/uv", "run", "--locked", "--no-default-groups",
+                "--group", "jax-cuda",
+            ]
+            assert "boto3==" + pod_cfg.BOTO3_VERSION in command
+            command = command[command.index("rl-harness"):]
+        assert command == shlex.split(args.run)
         return 0
 
-    monkeypatch.setattr(
-        "devops.serverless.provision._fallback_pods", fake_fallback
-    )
+    monkeypatch.setattr(pods, "cmd_up", fake_pod_launch)
     args = _up_args(
         "--yes",
         "--fallback",
         "pods",
+        "--disk",
+        "80",
         "--queue-timeout",
         "0.0001",
     )
+    args.run += f" {runtime} --results-dir 'a path with spaces'"
     # Make submitted_at + queue timeout already expired on first poll.
     assert cmd_up(args, cfg) == 0
-    assert "delete" in calls
-    assert fallback_calls == ["pods"]
+    assert calls.count("pods") == 1
     output = capsys.readouterr().out
     assert "terminal_reason=" in output
     assert "phase=" in output
