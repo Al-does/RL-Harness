@@ -176,8 +176,9 @@ uv run --locked pytest -q -m "not slow"
 # Check base-install collection and execution when changing runtime dependencies.
 uv run --isolated --locked --no-dev --with pytest pytest -q -m "not slow"
 
-# For changes touching legacy behavior, include the RLlib/Torch suites.
-uv run --locked --extra legacy pytest -q -m "not slow"
+# Legacy tests can import Ray before the CLI sets this flag. Keep Tune
+# workers on the driver's locked interpreter, including the legacy extra.
+RAY_ENABLE_UV_RUN_RUNTIME_ENV=0 uv run --locked --extra legacy pytest -q -m "not slow"
 ```
 
 If you also changed a personal experiment recipe, smoke it from that repo:
