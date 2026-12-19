@@ -114,18 +114,25 @@ def preflight_jax(profile: str):
     import jax
     import jax.numpy as jnp
 
+    backend = None
     if profile == "cpu":
         # Avoid GPU allocation even on a workstation with both backends.
         jax.config.update("jax_platforms", "cpu")
-    elif profile != "auto" and PROFILES[profile].learner_device != "cuda":
-        raise ValueError(f"JAX requires a CPU or CUDA profile, got {profile!r}")
+        backend = "cpu"
+    elif profile != "auto":
+        if PROFILES[profile].learner_device != "cuda":
+            raise ValueError(f"JAX requires a CPU or CUDA profile, got {profile!r}")
+        backend = "cuda"
 
-    device = jax.local_devices(backend="cpu" if profile == "cpu" else None)[0]
-    if profile not in {"auto", "cpu"} and device.platform != "gpu":
+    try:
+        device = jax.local_devices(backend=backend)[0]
+    except RuntimeError as error:
+        if backend != "cuda":
+            raise
         raise RuntimeError(
-            f"{profile} requested a GPU but JAX selected {device.platform}. "
+            f"{profile} requested a GPU but JAX could not initialize CUDA. "
             "Check the CUDA driver and the jax-cuda extra."
-        )
+        ) from error
     if device.platform not in {"cpu", "gpu"}:
         raise RuntimeError(f"Unsupported JAX platform: {device.platform}")
     with jax.default_device(device):

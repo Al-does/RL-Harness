@@ -659,6 +659,22 @@ def test_tune_runner_writes_compact_trial_summary(tmp_path, monkeypatch):
     assert context.artifacts_dir.joinpath("metrics.jsonl").is_file()
 
 
+def test_jax_cuda_profile_queries_cuda_when_cpu_is_default(monkeypatch):
+    import jax
+    from harness.hardware import preflight_jax
+
+    cpu = jax.local_devices(backend="cpu")[0]
+
+    def devices(*, backend):
+        if backend == "cuda":
+            raise RuntimeError("CUDA unavailable")
+        return [cpu]
+
+    monkeypatch.setattr(jax, "local_devices", devices)
+    with pytest.raises(RuntimeError, match="could not initialize CUDA"):
+        preflight_jax("cuda4090")
+
+
 def test_jax_cli_selects_device_before_loading_recipe_without_legacy_imports(tmp_path):
     package = tmp_path / "sample_study"
     package.mkdir()
