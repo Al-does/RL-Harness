@@ -29,6 +29,24 @@ def _rows(context):
     return rows
 
 
+def test_runner_uses_all_seed_words(tmp_path):
+    def key_data(seed):
+        run = run_jax(
+            _context(tmp_path / str(seed), seed=seed),
+            init=lambda key: key,
+            update=lambda key: (key, {}),
+            env_steps_per_update=1,
+            target_env_steps=0,
+        )
+        return jax.random.key_data(run.state)
+
+    with jax.enable_x64(False):
+        base = key_data(42)
+        np.testing.assert_array_equal(base, jax.random.key_data(jax.random.key(42)))
+        assert not np.array_equal(base, key_data(42 + 2**32))
+        assert not np.array_equal(base, key_data(42 + 2**64))
+
+
 def test_interrupted_resume_restores_optimizer_keys_and_curves(tmp_path):
     optax = pytest.importorskip("optax")
     optimizer = optax.adam(0.01)

@@ -102,7 +102,13 @@ def run_jax(
             schedule.setdefault(boundary, []).append(threshold)
 
     start = perf_counter()
-    state = init(jax.random.key(seed))
+    # With x64 disabled JAX truncates Python seeds to their low 32 bits.
+    high, low = divmod(seed, 2**32)
+    key = jax.random.key(low)
+    while high:
+        high, word = divmod(high, 2**32)
+        key = jax.random.fold_in(key, word)
+    state = init(key)
     updates = 0
     checkpoints = []
     if context.resume_from is not None:
