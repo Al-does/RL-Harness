@@ -214,7 +214,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.publish_smoke and args.upload_artifacts is False:
         parser.error("--publish-smoke cannot be combined with --no-upload-artifacts")
     if args.runtime is None:
-        args.runtime = "legacy" if importlib.util.find_spec("ray") else "jax"
+        # Ray's scratch directory can appear as a namespace package on sys.path.
+        ray = importlib.util.find_spec("ray")
+        args.runtime = "legacy" if ray is not None and ray.origin else "jax"
     if args.runtime == "jax":
         import jax
 

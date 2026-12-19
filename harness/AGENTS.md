@@ -23,7 +23,7 @@ analysis settings, phases, gates, or arm metadata to `RunContext`.
 
 - thin CLI and experiment-module loading;
 - runtime directory creation;
-- Ray/Torch/hardware setup;
+- JAX device preflight or legacy Ray/Torch hardware setup;
 - optional Tune and direct-Algorithm helpers;
 - public checkpoint and resume operations;
 - compact provenance manifests;

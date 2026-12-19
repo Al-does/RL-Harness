@@ -39,7 +39,7 @@ of both model inputs. See `losses/AGENTS.md` for auxiliary heads.
 Keep collection, updates and objective math on device. Keep runtime and
 domain imports outside these packages. Test with inline environments.
 
-## Layout
+## Legacy RLlib layout
 
 ```
 learners/

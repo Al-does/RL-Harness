@@ -62,6 +62,7 @@ def test_run_context_defaults_to_seed_42_and_is_immutable(tmp_path):
 
 
 def test_detect_profile_uses_single_gpu_safe_cuda_layout(monkeypatch):
+    pytest.importorskip("torch")
     monkeypatch.setattr("torch.cuda.is_available", lambda: True)
     monkeypatch.setattr("torch.backends.mps.is_available", lambda: False)
 
@@ -404,7 +405,7 @@ def test_save_algorithm_checkpoint_supports_custom_root(
 def test_tune_single_trial_construction_uses_artifact_storage(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
 
@@ -434,7 +435,7 @@ def test_tune_single_trial_construction_uses_artifact_storage(
 def test_tune_checkpoint_callback_uploads_and_preserves_callbacks(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
     uploads = []
@@ -475,7 +476,7 @@ def test_tune_checkpoint_callback_uploads_and_preserves_callbacks(
 def test_tune_checkpoint_callback_drains_previous_upload_before_queueing(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
     events = []
@@ -517,7 +518,7 @@ def test_tune_checkpoint_callback_drains_previous_upload_before_queueing(
 def test_tune_checkpoint_callback_tolerates_upload_failure(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
 
@@ -554,7 +555,7 @@ def test_tune_checkpoint_callback_tolerates_upload_failure(
 def test_tune_checkpoint_callback_honors_disabled_run_policy(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
     uploads = []

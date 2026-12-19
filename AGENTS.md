@@ -13,7 +13,7 @@ changes, and `docs/multi_repo.md` for the two-repo workflow.
 - `learners/`: reusable models, collectors and algorithm updates.
 - `losses/`: reusable objective primitives and cooperative Learner extensions.
 - `analysis/`: reusable checkpoint, rollout, probe, metric, and plotting tools.
-- `envs/`: reusable Gymnasium environments and domain logic.
+- `envs/`: reusable JAX simulators, Gymnasium adapters and domain logic.
 - `devops/`: infrastructure and remote execution mechanics.
 
 Dependencies flow from experiment repos into this library, never the reverse.
@@ -52,10 +52,9 @@ Use this order:
 4. Keep truly idiosyncratic code in the experiment repo and promote it after
    reuse demonstrates a stable abstraction.
 
-Do not build speculative configuration DSLs. Prefer ordinary Python,
-validated component configs, pure functions, `nn.Module` composition,
-callbacks, and documented RLlib extension points. Use mixins only for
-cooperative, orthogonal framework hooks.
+Prefer ordinary Python, validated component configs and pure functions.
+For legacy recipes use `nn.Module` composition, callbacks and documented
+RLlib extension points. Use mixins only for cooperative framework hooks.
 
 ## JAX runtime
 
@@ -138,8 +137,8 @@ Notes below are only the non-obvious gotchas for this environment.
 - For RLlib/Tune recipes, Ray is started in-process by the harness and shut
   down at the end; no external Ray cluster is needed and CPU is fine for
   `--smoke`.
-- Smoke/dev runs write throwaway outputs under the experiment leaf's
-  `results/<run-id>/` and `artifacts/<run-id>/`; do not commit artifacts.
+- Local smoke runs write under the experiment leaf's ignored
+  `.smoke/<run-id>/{results,artifacts}/`.
 
 ### Verify changes
 
@@ -148,6 +147,9 @@ Run these before opening a PR to this library:
 ```bash
 # Fast unit, architecture, and integration tests.
 uv run pytest -q -m "not slow"
+
+# Check base-install collection and execution when changing runtime dependencies.
+uv run --isolated --locked --no-dev --with pytest pytest -q -m "not slow"
 ```
 
 If you also changed a personal experiment recipe, smoke it from that repo:
@@ -155,8 +157,8 @@ If you also changed a personal experiment recipe, smoke it from that repo:
 ```bash
 cd ../rl-experiments
 uv run rl-harness \
-  experiments.mess3_belief_geometry_2026_07.reward_only.experiment \
-  --smoke
+  experiments.example_study.smoke.experiment \
+  --runtime jax --smoke --hardware cpu
 ```
 
 ### Environment variables and secrets

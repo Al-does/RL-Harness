@@ -1271,8 +1271,10 @@ def _record_instance_worker(state_path: str, instance_id: int) -> None:
 def test_concurrent_record_instance_from_processes(tmp_path):
     cfg = VastConfig(STATE_PATH=tmp_path / "state.json")
     state_path = str(cfg.STATE_PATH)
+    # Forking after JAX has started worker threads can deadlock the child.
+    ctx = multiprocessing.get_context("spawn")
     workers = [
-        multiprocessing.Process(
+        ctx.Process(
             target=_record_instance_worker,
             args=(state_path, instance_id),
         )

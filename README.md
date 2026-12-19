@@ -42,8 +42,8 @@ From your personal experiment repo (after `uv sync` there):
 
 ```bash
 uv run rl-harness \
-  experiments.mess3_belief_geometry_2026_07.reward_only.experiment \
-  --smoke
+  experiments.example_study.smoke.experiment \
+  --runtime jax --smoke --hardware cpu
 ```
 
 The CLI imports a dotted module path; the experiment package must be installed
@@ -58,23 +58,35 @@ Runtime-only options include `--seed`, `--smoke`, `--resume-from`,
 `--hardware-profile`, and output-directory overrides. Scientific
 hyperparameters live in the recipe.
 
-Each run writes compact records under the experiment leaf's
+Ordinary runs write compact records under the experiment leaf's
 `results/<run-id>/` and large data under ignored `artifacts/<run-id>/`.
+Local smoke runs use `.smoke/<run-id>/{results,artifacts}/`.
 Optional Backblaze B2 upload can mirror `artifacts/` and record URIs in
 `results/`; see [docs/artifact_storage.md](docs/artifact_storage.md).
 
 ## Architecture
 
-- `harness/` — immutable runtime context, provenance, artifacts, hardware,
-  direct-RLlib and Tune runners, and the CLI.
-- `learners/` — reusable RLModules and on-device PyTorch components.
-- `losses/` — reusable objective primitives and cooperative Learner mixins.
+- `harness/` — runtime context, device preflight, compiled update chunks,
+  metrics, recoverable checkpoints, provenance and the CLI.
+- `learners/jax/` — streaming and whole-episode collectors, actor-critics,
+  generalized advantage estimation and PPO with Optax.
+- `losses/jax/` — policy distributions, PPO objectives and masked auxiliary losses.
 - `analysis/` — generic checkpoint, rollout, probe, metric, and plot tools.
-- `envs/` — reusable Gymnasium environments and domain logic.
+- `envs/` — pure JAX simulators, Gymnasium adapters and domain logic.
 - `devops/` — remote execution and infrastructure mechanics.
 
 Dependencies point from experiment repos into this library. Generic packages
 never import named experiments.
+
+Compose an environment, model and `PPOConfig` in the experiment. Pass the
+result of `make_ppo` to the [host loop](harness/AGENTS.md#jax-lifecycle)
+via its `init`, `update` and `env_steps_per_update` attributes. Other algorithms
+can supply those directly. See the [model contract](learners/AGENTS.md) and
+[environment contract](envs/AGENTS.md) for extension points.
+
+## Legacy RLlib recipes
+
+The following examples use the `legacy` extra.
 
 ### Phasic Policy Gradient
 

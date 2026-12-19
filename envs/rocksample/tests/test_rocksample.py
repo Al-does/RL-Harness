@@ -378,6 +378,7 @@ def test_environment_passes_gymnasium_checker(config):
 
 
 def test_rllib_env_runner_integration():
+    pytest.importorskip("ray")
     from ray.rllib.algorithms.ppo import PPOConfig
     from ray.rllib.env.single_agent_env_runner import SingleAgentEnvRunner
 

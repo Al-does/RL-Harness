@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+from importlib.util import find_spec
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
-import torch
 
 from analysis.portable_checkpoint import (
     load_portable_module,
@@ -315,20 +315,24 @@ def test_compact_results_are_hash_verified_in_canonical_manifest(tmp_path):
         assert row["kind"] == "compact_result"
 
 
-class _TinyPortableModule(torch.nn.Module):
-    def __init__(self, config=None):
-        super().__init__()
-        self.config = config or {"hidden": 4}
-        self.linear = torch.nn.Linear(3, 4)
+if find_spec("torch") is not None:
+    import torch
 
-    def get_state(self):
-        return self.state_dict()
+    class _TinyPortableModule(torch.nn.Module):
+        def __init__(self, config=None):
+            super().__init__()
+            self.config = config or {"hidden": 4}
+            self.linear = torch.nn.Linear(3, 4)
 
-    def set_state(self, state):
-        self.load_state_dict(state)
+        def get_state(self):
+            return self.state_dict()
+
+        def set_state(self, state):
+            self.load_state_dict(state)
 
 
 def test_portable_checkpoint_loads_without_ray(tmp_path):
+    pytest.importorskip("torch")
     module = _TinyPortableModule({"hidden": 4})
     with torch.no_grad():
         module.linear.weight.fill_(0.25)
