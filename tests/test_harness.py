@@ -197,7 +197,7 @@ def test_direct_runner_stops_records_and_cleans_up(tmp_path):
         [{"training_iteration": 1}, {"training_iteration": 2}]
     )
     records = []
-    context = make_context(tmp_path)
+    context = make_context(tmp_path, upload_artifacts=False)
 
     final = run_algorithm(
         FakeConfig(algorithm),
