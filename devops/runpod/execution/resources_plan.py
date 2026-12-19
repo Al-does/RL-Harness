@@ -22,11 +22,8 @@ def print_resource_cost_plan(
     printer(
         "  resources:       "
         f"profile={contract.profile_name} smoke={contract.smoke} "
-        f"learner_gpus={contract.learner_gpus:g} "
-        f"env_runner_gpus={contract.env_runner_gpus:g} "
         f"total_gpus={contract.total_gpus:g} "
-        f"runners={contract.num_env_runners} "
-        f"envs/runner={contract.num_envs_per_env_runner}"
+        f"estimated_cpus={contract.estimated_cpus:g}"
     )
     printer(
         "  capacity:        "

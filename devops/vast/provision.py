@@ -336,7 +336,6 @@ def build_env(
         "VAST_INSTANCE_LABEL": instance_label,
         "VAST_UV_SYNC_TIMEOUT_S": str(int(cfg.UV_SYNC_TIMEOUT_S)),
         "VAST_UV_SYNC_STALL_S": str(int(cfg.UV_SYNC_STALL_S)),
-        "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
         "GIT_USER_NAME": cfg.GIT_USER_NAME,
         "GIT_USER_EMAIL": cfg.GIT_USER_EMAIL,
     }
@@ -700,7 +699,7 @@ def cmd_up(args, cfg: VastConfig) -> int:
     def create_one(ranked: RankedOffer) -> Optional[dict]:
         nonlocal shot
         shot += 1
-        instance_label = f"rllib-{run_name}-{shot}-{uuid.uuid4().hex[:6]}"
+        instance_label = f"rlh-{run_name}-{shot}-{uuid.uuid4().hex[:6]}"
         bid = None
         if offer_type == "interruptible":
             bid = (

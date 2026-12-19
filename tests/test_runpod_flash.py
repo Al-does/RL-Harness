@@ -202,13 +202,12 @@ def test_redeploy_keeps_newest_endpoint_and_deletes_idle_superseded():
     assert deleted == ["old"]
 
 
-def test_flash_worker_declares_managed_torch_compatible_dependencies():
+def test_flash_worker_declares_uv_and_cuda13():
     source = (
         Path(__file__).resolve().parents[1] / "devops" / "flash" / "worker.py"
     ).read_text()
-    assert '"ray[rllib]==2.56.0"' in source
-    assert 'min_cuda_version="12.8"' in source
-    assert '"torch==' not in source
+    assert '"uv==0.14.0"' in source
+    assert 'min_cuda_version="13.0"' in source
     assert "workers=_workers()" in source
     assert "gpu=[GpuGroup.ADA_24, GpuGroup.AMPERE_24]" in source
     assert FlashConfig().GPU_POOLS == ("ADA_24", "AMPERE_24")
@@ -251,42 +250,32 @@ def test_flash_stages_handler_under_harness_specific_module_name(tmp_path):
     assert {path.name for path in tmp_path.iterdir()} == {
         "worker.py",
         "rlh_experiment_handler.py",
+        "jax_preflight.py",
     }
     assert (tmp_path / "rlh_experiment_handler.py").read_bytes() == handler
     assert b"import rlh_experiment_handler as experiment_handler" in worker
-    expected = hashlib.sha256(worker + b"\0" + handler).hexdigest()
+    probe = (root / "devops" / "serverless" / "jax_preflight.py").read_bytes()
+    assert (tmp_path / "jax_preflight.py").read_bytes() == probe
+    expected = hashlib.sha256(b"\0".join((worker, handler, probe))).hexdigest()
     assert digest == expected
 
 
-def test_flash_installs_harness_non_editably_for_experiment_subprocess(
-    tmp_path, monkeypatch
-):
+def test_flash_syncs_locked_jax_environment_outside_managed_runtime(tmp_path, monkeypatch):
     calls = []
-    python = tmp_path / "python"
-    library_dir = tmp_path / "rl-harness"
     monkeypatch.setattr(handler_module, "_FLASH_DELIVERY", True)
-    monkeypatch.setattr(handler_module, "PYTHON", python)
-    monkeypatch.setattr(handler_module, "LIBRARY_DIR", library_dir)
-    monkeypatch.setattr(handler_module, "run", lambda args: calls.append(args))
+    monkeypatch.setattr(handler_module, "_JAX_ENV", tmp_path / ".venv")
+    monkeypatch.setattr(handler_module, "EXPERIMENT_DIR", tmp_path / "experiments")
+    monkeypatch.setenv("GH_TOKEN", "github-secret")
+    monkeypatch.setattr(handler_module, "run", lambda args, **kw: calls.append((args, kw)))
 
     handler_module.install_sources()
 
-    assert calls == [
-        [
-            str(python),
-            "-m",
-            "pip",
-            "install",
-            "--no-deps",
-            str(library_dir),
-        ],
-        [
-            str(python),
-            "-c",
-            "import devops.runpod.execution.durability, "
-            "devops.runpod.execution.publication",
-        ],
-    ]
+    (command, kwargs), = calls
+    assert command[:5] == [sys.executable, "-m", "uv", "sync", "--locked"]
+    assert command[-3:] == ["--no-default-groups", "--group", "jax-cuda"]
+    assert kwargs["cwd"] == tmp_path / "experiments"
+    assert kwargs["env"]["UV_PROJECT_ENVIRONMENT"] == str(tmp_path / ".venv")
+    assert "GH_TOKEN" not in kwargs["env"]
 
 
 def test_flash_loads_helpers_from_checkout_without_mutating_path(
@@ -322,36 +311,7 @@ def test_flash_loads_helpers_from_checkout_without_mutating_path(
     assert "_rlh_flash_execution_publication" not in sys.modules
 
 
-def test_image_serverless_keeps_source_installs_editable(tmp_path, monkeypatch):
-    calls = []
-    python = tmp_path / "python"
-    library_dir = tmp_path / "rl-harness"
-    experiment_dir = tmp_path / "experiments"
-    monkeypatch.setattr(handler_module, "_FLASH_DELIVERY", False)
-    monkeypatch.setattr(handler_module, "PYTHON", python)
-    monkeypatch.setattr(handler_module, "LIBRARY_DIR", library_dir)
-    monkeypatch.setattr(handler_module, "EXPERIMENT_DIR", experiment_dir)
-    monkeypatch.setattr(handler_module, "run", lambda args: calls.append(args))
-
-    handler_module.install_sources()
-
-    assert calls == [
-        [
-            "/root/.local/bin/uv",
-            "pip",
-            "install",
-            "--python",
-            str(python),
-            "--no-deps",
-            "-e",
-            str(library_dir),
-            "-e",
-            str(experiment_dir),
-        ]
-    ]
-
-
-def test_flash_experiment_env_preserves_staged_artifact_pythonpath(
+def test_flash_experiment_env_isolates_locked_training_dependencies(
     tmp_path, monkeypatch
 ):
     experiment_dir = tmp_path / "experiments"
@@ -364,41 +324,8 @@ def test_flash_experiment_env_preserves_staged_artifact_pythonpath(
     assert env["PYTHONPATH"].split(handler_module.os.pathsep) == [
         str(experiment_dir),
         str(handler_module.LIBRARY_DIR),
-        str(Path(handler_module.__file__).resolve().parent),
-        "inherited-path",
     ]
-
-
-def test_flash_runtime_accepts_provider_torch_and_cuda(monkeypatch):
-    fake_torch = SimpleNamespace(
-        __version__="2.9.1+cu128",
-        version=SimpleNamespace(cuda="12.8"),
-        cuda=SimpleNamespace(
-            is_available=lambda: True,
-            get_device_name=lambda _: "RTX 4090",
-        ),
-    )
-    monkeypatch.setitem(
-        __import__("sys").modules,
-        "ray",
-        SimpleNamespace(__version__="2.56.0"),
-    )
-    monkeypatch.setitem(__import__("sys").modules, "torch", fake_torch)
-    monkeypatch.setitem(
-        __import__("sys").modules,
-        "gymnasium",
-        SimpleNamespace(__version__="1.2.2"),
-    )
-    runtime = handler_module.validate_runtime(
-        {
-            "delivery": "runpod-flash-artifact",
-            "ray_version": "2.56.0",
-            "torch_version": "2.12.1",
-            "gymnasium_version": "1.2.2",
-        }
-    )
-    assert runtime["torch_version"] == "2.9.1"
-    assert runtime["cuda_version"] == "12.8"
+    assert env["JAX_PLATFORMS"] == "cuda"
 
 
 def test_worker_progress_streams_new_logs_and_tracks_phase(capsys):
@@ -548,14 +475,14 @@ def test_one_gpu_hardware_is_injected_generically():
     normalized = ensure_one_gpu_hardware(base)
     contract = build_resource_contract_for_run(
         normalized,
-        default_profile="cuda4090_gpuinfer",
+        default_profile="cuda4090",
         available_gpus=1,
     )
 
     assert normalized[-2:] == ["--hardware", "cuda4090"]
     assert contract.profile_name == "cuda4090"
     assert contract.total_gpus == 1
-    explicit = [*base, "--hardware", "cuda4090_gpuinfer"]
+    explicit = [*base, "--hardware", "auto"]
     assert ensure_one_gpu_hardware(explicit) == explicit
 
 

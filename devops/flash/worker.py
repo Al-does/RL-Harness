@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 import platform
+import subprocess
 import uuid
 from typing import Any
 
@@ -54,24 +55,24 @@ def _endpoint_env() -> dict[str, str]:
     workers=_workers(),
     idle_timeout=5,
     dependencies=[
-        "ray[rllib]==2.56.0",
-        "gymnasium==1.2.2",
-        "matplotlib==3.11.1",
-        "scipy==1.18.0",
+        "uv==0.14.0",
         "boto3==1.43.51",
         "mlflow-skinny==3.14.0",
     ],
     system_dependencies=["git"],
     env=_endpoint_env(),
-    min_cuda_version="12.8",
+    min_cuda_version="13.0",
 )
 async def run_experiment(input_data: dict[str, Any]) -> dict[str, Any]:
     """Run one immutable experiment or a lightweight runtime probe."""
-    import torch
-
-    if not torch.cuda.is_available():
-        raise RuntimeError("Flash worker has no CUDA device")
     if input_data.get("_probe_only") is True:
+        # Check placement without downloading the training environment.
+        gpu_name = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            text=True,
+        ).strip()
+        if not gpu_name:
+            raise RuntimeError("Flash worker has no GPU")
         sleep_seconds = float(input_data.get("sleep_seconds", 0))
         if not 0 <= sleep_seconds <= 60:
             raise ValueError("sleep_seconds must be between zero and 60")
@@ -79,9 +80,7 @@ async def run_experiment(input_data: dict[str, Any]) -> dict[str, Any]:
             await asyncio.sleep(sleep_seconds)
         return {
             "probe": str(input_data.get("probe", "ok")),
-            "gpu_name": torch.cuda.get_device_name(0),
-            "cuda_version": str(torch.version.cuda or ""),
-            "torch_version": torch.__version__,
+            "gpu_name": gpu_name,
             "python_version": platform.python_version(),
             "workers_min": 0,
             "workers_max": _workers()[1],

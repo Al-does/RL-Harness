@@ -11,9 +11,6 @@ class FlashConfig:
     LIBRARY_REPO_URL: str = "https://github.com/Al-does/RL-Harness.git"
     EXPERIMENT_REPO_URL: str = ""
     DEFAULT_RESULTS_BRANCH: str = "results"
-    RAY_VERSION: str = "2.56.0"
-    TORCH_VERSION: str = "2.12.1"
-    GYMNASIUM_VERSION: str = "1.2.2"
     PYTHON_VERSION: str = "3.12"
     # Prefer 4090-class Ada workers, then accept slower 24 GB Ampere-class
     # equivalents (L4/A5000/3090) when Ada capacity is unavailable.

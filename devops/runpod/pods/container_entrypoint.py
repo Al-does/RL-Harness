@@ -1,8 +1,7 @@
 """RunPod Pod entrypoint: clone, train, persist, and always terminate.
 
-This file is sent to the Pod by the provisioning API (and copied into the
-optional custom image). It intentionally depends only on Python's standard
-library until the pinned training environment has been installed.
+The image supplies uv and a separate Python environment for MLflow and B2.
+The experiment lock supplies the training environment at startup.
 """
 
 from __future__ import annotations
@@ -10,8 +9,8 @@ from __future__ import annotations
 import base64
 import json
 import os
-import shlex
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -20,7 +19,6 @@ from pathlib import Path
 
 WORK_DIR = Path("/workspace")
 LIBRARY_DIR = WORK_DIR / "rl-harness"
-VENV_DIR = Path(os.environ.get("RUNPOD_VENV_DIR", str(WORK_DIR / ".venv")))
 MLFLOW_DIR = WORK_DIR / "mlruns"
 
 
@@ -208,104 +206,30 @@ def checkout(
     return sha
 
 
-def ensure_system_tools() -> None:
-    missing = [
-        command
-        for command in ("git", "curl")
-        if subprocess.run(
-            ["bash", "-lc", f"command -v {shlex.quote(command)}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        ).returncode
-        != 0
-    ]
-    if not missing:
-        return
-    log(f"installing missing system tools: {', '.join(missing)}")
-    run(["apt-get", "update", "-y"])
+def install_environment(experiment_dir: Path) -> Path:
+    """Install the checked-out projects and exercise the training GPU."""
+    venv = experiment_dir / ".venv"
+    env = {"PATH": os.environ["PATH"], "HOME": str(Path.home())}
     run(
-        [
-            "apt-get",
-            "install",
-            "-y",
-            "--no-install-recommends",
-            "git",
-            "curl",
-            "ca-certificates",
-        ]
+        ["uv", "sync", "--locked", "--no-default-groups", "--group", "jax-cuda"],
+        cwd=experiment_dir,
+        env=env,
     )
-
-
-def install_environment(library_dir: Path, experiment_dir: Path) -> Path:
-    ensure_system_tools()
-    uv = Path("/root/.local/bin/uv")
-    if not uv.exists():
-        log("installing uv")
-        run(
-            [
-                "bash",
-                "-lc",
-                "curl -LsSf https://astral.sh/uv/install.sh | sh",
-            ]
-        )
-    if not uv.exists():
-        raise RuntimeError("uv installation did not produce /root/.local/bin/uv")
-
-    python = VENV_DIR / "bin" / "python"
-    if not python.exists():
-        log("installing Python 3.13 and the pinned training environment")
-        run([str(uv), "python", "install", "3.13"])
-        run([str(uv), "venv", "--python", "3.13", str(VENV_DIR)])
-        pins = [
-            f"ray[rllib]=={required('RUNPOD_RAY_VERSION')}",
-            f"torch=={required('RUNPOD_TORCH_VERSION')}",
-            f"gymnasium=={required('RUNPOD_GYMNASIUM_VERSION')}",
-            "matplotlib==3.11.1",
-            "scipy==1.18.0",
-            f"boto3=={required('RUNPOD_BOTO3_VERSION')}",
-            f"mlflow-skinny=={required('RUNPOD_MLFLOW_VERSION')}",
-        ]
-        run([str(uv), "pip", "install", "--python", str(python), *pins])
-    else:
-        log(f"using baked training environment at {VENV_DIR}")
+    probe = (
+        "from harness.hardware import preflight_jax; "
+        "print('JAX GPU', preflight_jax('cuda4090').device_kind)"
+    )
+    if os.environ.get("B2_BUCKET"):
+        probe = "import boto3; " + probe
     run(
-        [
-            str(uv),
-            "pip",
-            "install",
-            "--python",
-            str(python),
-            "--no-deps",
-            "-e",
-            str(library_dir),
-            "-e",
-            str(experiment_dir),
-        ]
+        [str(venv / "bin/python"), "-c", probe],
+        cwd=experiment_dir,
+        env={**env, "JAX_PLATFORMS": "cuda"},
     )
-    run(
-        [
-            str(python),
-            "-c",
-            (
-                "import gymnasium, ray, torch; "
-                "print('frameworks', 'ray='+ray.__version__, "
-                "'torch='+torch.__version__, "
-                "'gymnasium='+gymnasium.__version__, flush=True); "
-                "print('cuda', torch.version.cuda, "
-                "torch.cuda.is_available(), "
-                "torch.cuda.get_device_name(0) if torch.cuda.is_available() "
-                "else None, flush=True); "
-                "assert ray.__version__ == "
-                f"{required('RUNPOD_RAY_VERSION')!r}; "
-                "assert torch.cuda.is_available()"
-            ),
-        ]
-    )
-    return python
+    return venv
 
 
 def start_mlflow_run(
-    python: Path,
     tags: dict[str, str],
 ) -> str:
     env = dict(os.environ)
@@ -320,7 +244,7 @@ def start_mlflow_run(
         "print(run.info.run_id)"
     )
     result = run(
-        [str(python), "-c", script],
+        [sys.executable, "-c", script],
         env=env,
         capture_output=True,
     )
@@ -330,11 +254,10 @@ def start_mlflow_run(
 
 
 def finish_mlflow_run(
-    python: Path | None,
     run_id: str | None,
     status: str,
 ) -> None:
-    if not python or not run_id:
+    if not run_id:
         return
     env = dict(os.environ)
     env["MLFLOW_ALLOW_FILE_STORE"] = "true"
@@ -347,13 +270,13 @@ def finish_mlflow_run(
         f"status={status!r})"
     )
     try:
-        run([str(python), "-c", script], env=env)
+        run([sys.executable, "-c", script], env=env)
     except Exception as error:  # noqa: BLE001
         log(f"WARNING: could not finish MLflow run ({type(error).__name__})")
 
 
-def upload_mlflow(python: Path | None, run_name: str) -> None:
-    if not python or not MLFLOW_DIR.exists():
+def upload_mlflow(run_name: str) -> None:
+    if not MLFLOW_DIR.exists():
         return
     required_keys = (
         "B2_BUCKET",
@@ -398,7 +321,7 @@ for path in root.rglob("*"):
     env["RUNPOD_MLFLOW_DIR"] = str(MLFLOW_DIR)
     env["RUNPOD_MLFLOW_PREFIX"] = prefix
     try:
-        run([str(python), "-c", script], env=env)
+        run([sys.executable, "-c", script], env=env)
         log(f"MLflow metadata uploaded to s3://{env['B2_BUCKET']}/{prefix}/")
     except Exception as error:  # noqa: BLE001
         log(f"WARNING: MLflow upload failed ({type(error).__name__})")
@@ -445,7 +368,6 @@ def main() -> int:
     if max_age_s <= 0:
         raise RuntimeError("RUNPOD_MAX_AGE_S must be positive")
     watchdog = start_watchdog(max_age_s)
-    python: Path | None = None
     mlflow_run_id: str | None = None
     experiment_dir: Path | None = None
     run_name = required("RUNPOD_RUN_NAME")
@@ -476,7 +398,7 @@ def main() -> int:
             sparse_experiment=True,
         )
         stage = "install environment"
-        python = install_environment(LIBRARY_DIR, experiment_dir)
+        venv = install_environment(experiment_dir)
         if interactive:
             status = "RUNNING"
             log(
@@ -497,18 +419,19 @@ def main() -> int:
             "runpod.interruptible": "false",
             "runpod.gpu.requested": required("RUNPOD_GPU_TYPE_IDS"),
         }
-        mlflow_run_id = start_mlflow_run(python, tags)
+        mlflow_run_id = start_mlflow_run(tags)
         stage = "run experiment"
         command = required("RUNPOD_RUN_CMD")
         log(f"starting experiment command: {command}")
         env = dict(os.environ)
-        env["PATH"] = f"{VENV_DIR / 'bin'}:{env.get('PATH', '')}"
-        env["VIRTUAL_ENV"] = str(VENV_DIR)
+        env["PATH"] = f"{venv / 'bin'}:{env.get('PATH', '')}"
+        env["VIRTUAL_ENV"] = str(venv)
+        env["JAX_PLATFORMS"] = "cuda"
         env["MLFLOW_ALLOW_FILE_STORE"] = "true"
         env["MLFLOW_TRACKING_URI"] = f"file:{MLFLOW_DIR}"
         env["MLFLOW_RUN_ID"] = mlflow_run_id
         completed = run(
-            ["bash", "-lc", command],
+            ["bash", "-c", command],
             cwd=experiment_dir,
             env=env,
             check=False,
@@ -523,8 +446,8 @@ def main() -> int:
         exit_code = 1
         status = "FAILED"
     finally:
-        finish_mlflow_run(python, mlflow_run_id, status)
-        upload_mlflow(python, run_name)
+        finish_mlflow_run(mlflow_run_id, status)
+        upload_mlflow(run_name)
         if experiment_dir is not None:
             try:
                 push_results(experiment_dir, run_name)

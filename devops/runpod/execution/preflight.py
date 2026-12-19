@@ -281,7 +281,7 @@ def run_preflight(
     run_argv: list[str],
     available_gpus: float,
     estimate: dict[str, Any],
-    default_profile: str = "cuda4090_gpuinfer",
+    default_profile: str = "cuda4090",
     available_cpus: float | None = None,
     github_token: str | None = None,
     experiment_repository: str | None = None,

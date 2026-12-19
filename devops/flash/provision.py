@@ -30,6 +30,8 @@ from devops.serverless.client import (
     ServerlessClientError,
     resolve_api_key,
 )
+from devops.serverless.handler import validate_publication_path, validate_runtime_flag
+from devops.serverless.jax_preflight import parse_jax_options
 from devops.serverless.provision import (
     build_job_request,
     parse_run_command,
@@ -170,15 +172,14 @@ def _run_flash(
 
 
 def _stage_source(destination: Path) -> str:
-    worker = _WORKER.read_bytes()
-    handler = _HANDLER.read_bytes()
-    (destination / "worker.py").write_bytes(worker)
-    (destination / _STAGED_HANDLER_NAME).write_bytes(handler)
-    digest = hashlib.sha256()
-    digest.update(worker)
-    digest.update(b"\0")
-    digest.update(handler)
-    return digest.hexdigest()
+    sources = {
+        "worker.py": _WORKER.read_bytes(),
+        _STAGED_HANDLER_NAME: _HANDLER.read_bytes(),
+        "jax_preflight.py": _HANDLER.with_name("jax_preflight.py").read_bytes(),
+    }
+    for name, content in sources.items():
+        (destination / name).write_bytes(content)
+    return hashlib.sha256(b"\0".join(sources.values())).hexdigest()
 
 
 def _ensure_flash_app(app: str, environment: str, cwd: Path) -> None:
@@ -666,6 +667,9 @@ def cmd_up(args: argparse.Namespace, cfg: FlashConfig) -> int:
     run_argv = ensure_one_gpu_hardware(
         parse_run_command(args.run, args.run_name)
     )
+    options = parse_jax_options(run_argv[1:])
+    if args.self_destruct:
+        validate_publication_path(options.results_dir)
     if not cfg.EXPERIMENT_REPO_URL:
         raise ValueError("Experiment clone URL is required; configure EXPERIMENT_REPO_URL")
     verify_remote_sha_fetchable(
@@ -682,7 +686,7 @@ def cmd_up(args: argparse.Namespace, cfg: FlashConfig) -> int:
     )
     contract = build_resource_contract_for_run(
         run_argv,
-        default_profile="cuda4090_gpuinfer",
+        default_profile="cuda4090",
         available_gpus=1,
     )
     estimate = estimate_spend(cfg, execution_seconds=args.max_age * 3600)
@@ -799,8 +803,6 @@ def cmd_up(args: argparse.Namespace, cfg: FlashConfig) -> int:
     if result.status == "COMPLETED" and terminal_output_proves_success(
         output, validation_entry
     ):
-        if not output.get("canonical_manifest_key"):
-            raise RuntimeError("Flash output omitted canonical_manifest_key")
         print("workload_success=true; durable Flash training verified")
         return 0
     failure = provider_failure_summary(result.observed, secrets=())
@@ -923,6 +925,10 @@ def cmd_launch(args: argparse.Namespace, cfg: FlashConfig) -> int:
         f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
     )
     run_argv = _launch_run_argv(args, run_name)
+    validate_runtime_flag(run_argv)
+    options = parse_jax_options(run_argv[1:])
+    if args.publish_results:
+        validate_publication_path(options.results_dir)
     max_age = (
         args.max_age
         if args.max_age is not None
@@ -1097,7 +1103,7 @@ def cmd_watch(args: argparse.Namespace, cfg: FlashConfig) -> int:
         "run_name": entry.get("run_name"),
     }
     valid = terminal_output_proves_success(result.output, validation_entry)
-    if valid and result.output.get("canonical_manifest_key"):
+    if valid:
         print("workload_success=true; recovered durable Flash training verified")
         return 0
     print("completed provider job did not prove durable workload success")
