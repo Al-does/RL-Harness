@@ -18,9 +18,8 @@ from urllib.parse import urlparse
 
 _FLASH_DELIVERY = bool(os.environ.get("FLASH_APP"))
 _STAGED_ARTIFACT_DIR = Path(__file__).resolve().parent
-WORK_ROOT = Path(
-    "/tmp/rl-harness-flash-job" if _FLASH_DELIVERY else "/workspace/serverless-job"
-)
+FLASH_WORK_ROOT = Path("/tmp/rl-harness-flash-job")
+WORK_ROOT = FLASH_WORK_ROOT if _FLASH_DELIVERY else Path("/workspace/serverless-job")
 LIBRARY_DIR = WORK_ROOT / "rl-harness"
 EXPERIMENT_DIR = WORK_ROOT / "experiments"
 MLFLOW_DIR = WORK_ROOT / "mlruns"
@@ -318,12 +317,15 @@ def _execution_helper(name: str) -> Any:
     return module
 
 
-def validate_publication_path(results_dir: str | Path | None) -> None:
+def validate_publication_path(
+    results_dir: str | Path | None, *, experiment_dir: Path | None = None
+) -> None:
     """Match the results publisher's Git pathspec and artifact exclusions."""
     if results_dir is None:
         return
-    path = Path(os.path.normpath(EXPERIMENT_DIR / results_dir))
-    root = EXPERIMENT_DIR / "experiments"
+    checkout = experiment_dir or EXPERIMENT_DIR
+    path = Path(os.path.normpath(checkout / results_dir))
+    root = checkout / "experiments"
     if not path.is_relative_to(root) or "artifacts" in path.relative_to(root).parts:
         raise ValueError(
             "--self-destruct requires --results-dir under experiments/ outside artifacts/"

@@ -530,7 +530,13 @@ def test_compact_launch_dry_run_needs_no_experiment_adapter(
         ]
     )
 
-    assert cmd_launch(args, FlashConfig(EXPERIMENT_REPO_LOCAL=tmp_path)) == 0
+    cfg = FlashConfig(EXPERIMENT_REPO_LOCAL=tmp_path)
+    args.publish_results = True
+    args.run_args = "--results-dir /workspace/serverless-job/experiments/experiments/study/results"
+    with pytest.raises(ValueError, match="--results-dir"):
+        cmd_launch(args, cfg)
+    args.run_args = "--results-dir /tmp/rl-harness-flash-job/experiments/experiments/study/results"
+    assert cmd_launch(args, cfg) == 0
     assert preflight[0]["run_argv"][-2:] == ["--hardware", "cuda4090"]
     assert preflight[0]["max_age"] == 0.25
     assert deploys[0].dry_run is True

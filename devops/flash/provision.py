@@ -30,7 +30,11 @@ from devops.serverless.client import (
     ServerlessClientError,
     resolve_api_key,
 )
-from devops.serverless.handler import validate_publication_path, validate_runtime_flag
+from devops.serverless.handler import (
+    FLASH_WORK_ROOT,
+    validate_publication_path,
+    validate_runtime_flag,
+)
 from devops.serverless.jax_preflight import parse_jax_options
 from devops.serverless.provision import (
     build_job_request,
@@ -671,7 +675,9 @@ def cmd_up(args: argparse.Namespace, cfg: FlashConfig) -> int:
     )
     options = parse_jax_options(run_argv[1:])
     if args.self_destruct:
-        validate_publication_path(options.results_dir)
+        validate_publication_path(
+            options.results_dir, experiment_dir=FLASH_WORK_ROOT / "experiments"
+        )
     if not cfg.EXPERIMENT_REPO_URL:
         raise ValueError("Experiment clone URL is required; configure EXPERIMENT_REPO_URL")
     verify_remote_sha_fetchable(
@@ -930,7 +936,9 @@ def cmd_launch(args: argparse.Namespace, cfg: FlashConfig) -> int:
     validate_runtime_flag(run_argv)
     options = parse_jax_options(run_argv[1:])
     if args.publish_results:
-        validate_publication_path(options.results_dir)
+        validate_publication_path(
+            options.results_dir, experiment_dir=FLASH_WORK_ROOT / "experiments"
+        )
     max_age = (
         args.max_age
         if args.max_age is not None
