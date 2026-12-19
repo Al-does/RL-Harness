@@ -658,6 +658,34 @@ def test_tune_runner_writes_compact_trial_summary(tmp_path, monkeypatch):
     assert context.artifacts_dir.joinpath("metrics.jsonl").is_file()
 
 
+def test_jax_cli_selects_device_before_loading_recipe_without_legacy_imports(tmp_path):
+    package = tmp_path / "sample_study"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "experiment.py").write_text(
+        "import sys\n"
+        "import jax, learners, losses\n"
+        "assert jax.config.jax_default_device.platform == 'cpu'\n"
+        "def run(context):\n"
+        "    assert context.hardware.name == 'cpu'\n"
+        "    assert 'torch' not in sys.modules and 'ray' not in sys.modules\n"
+    )
+    subprocess.run(
+        [
+            sys.executable, "-m", "harness.cli", "sample_study.experiment",
+            "--runtime", "jax", "--hardware", "cpu", "--smoke", "--run-id", "cpu",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    manifest = json.loads(
+        (package / ".smoke/cpu/results/run_manifest.json").read_text()
+    )
+    assert manifest["status"] == "completed"
+    assert manifest["hardware"]["jax_backend"] == "cpu"
+    assert all(manifest["framework_versions"][name] for name in ("jax", "jaxlib", "optax"))
+
+
 def test_cli_loads_leaf_and_records_success(tmp_path, monkeypatch):
     package = tmp_path / "sample_study" / "condition"
     package.mkdir(parents=True)

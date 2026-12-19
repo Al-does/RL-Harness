@@ -5,13 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "rl-harness"
 version = "0.1.0"
-description = "Shared RLlib research library (harness, learners, losses, envs, analysis, devops)"
+description = "Composable JAX reinforcement learning experiments and reusable environments"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "ray[rllib]==2.56.0",
-    "torch>=2.9,<3",
+    "gymnasium>=1.2,<2",
+    "numpy>=2.0",
+    "jax>=0.11.1,<0.12",
+    "optax>=0.2.8,<0.3",
     "matplotlib>=3.9",
     "scipy>=1.18.0",
 ]
@@ -23,8 +25,14 @@ storage = [
 visualization = [
     "plotly==6.3.0",
 ]
-jax = [
-    "jax>=0.4.30",
+# Keep the existing CPU extra usable in older experiment locks.
+jax = []
+jax-cuda = [
+    "jax[cuda13]>=0.11.1,<0.12",
+]
+legacy = [
+    "ray[rllib]==2.56.0",
+    "torch>=2.9,<3",
 ]
 
 [project.scripts]
@@ -60,6 +68,7 @@ markers = ["slow: long-running tests"]
 [dependency-groups]
 dev = [
     "pytest>=9.1.1",
+    "rl-harness[legacy]",
 ]
 # Local Mac dev tooling for renting/bootstrapping vast.ai boxes. Kept out of the
 # training env (never installed on the boxes) — run via `uv run --group devops`.

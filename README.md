@@ -1,6 +1,6 @@
 # RL Harness
 
-Shared RLlib research library for reproducible experiment composition.
+Shared reinforcement learning library for reproducible experiment composition.
 
 Vast resolves the experiment clone URL from your fork's `origin` when launched
 inside your experiment checkout (or with `--experiment-repo PATH`). Override it
@@ -30,6 +30,12 @@ uv sync --group dev
 source .venv/bin/activate
 ```
 
+The base install includes JAX and Optax. Use `uv sync --no-dev` for a
+CPU-only JAX checkout or add `--extra jax-cuda` on a CUDA 13 host. Library
+development also installs the legacy stack to exercise existing integrations.
+Experiment repos that still run RLlib recipes should depend on
+`rl-harness[legacy]` (or `rl-harness[legacy,storage]`) and regenerate their lock.
+
 ## Run an experiment
 
 From your personal experiment repo (after `uv sync` there):
@@ -42,6 +48,11 @@ uv run rl-harness \
 
 The CLI imports a dotted module path; the experiment package must be installed
 in that environment (the personal repo packages `experiments*`).
+
+Use `--runtime jax` in a mixed installation to preflight the requested
+device before importing the recipe. A JAX-only installation does this by
+default. For compatibility the CLI uses the legacy startup path when Ray
+is installed and no runtime was selected. The recipe owns the training code.
 
 Runtime-only options include `--seed`, `--smoke`, `--resume-from`,
 `--hardware-profile`, and output-directory overrides. Scientific
