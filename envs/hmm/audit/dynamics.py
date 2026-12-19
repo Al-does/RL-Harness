@@ -41,20 +41,22 @@ def _spectral_properties(
     if n_unit == 1:
         pi = stationary_distribution(transition_matrix)
     else:
-        # Reducible chain: burn in past transient states, then Cesaro-average
-        # to handle periodic communicating classes.
+        # Reducible chain: compute the exact Cesaro limit via binary doubling
+        # M_k = (1 / 2^k) sum_{j=0}^{2^k - 1} T^j and P_k = T^{2^k}.
+        # After 30 doublings (2^30 > 1e9 steps), start @ P_30 eliminates transient
+        # states and (start @ P_30) @ M_30 satisfies ||pi @ T - pi||_1 <= 2 / 2^30 < 2e-9
+        # for every communicating class and every period.
         start = (
             np.full(n_states, 1.0 / n_states, dtype=np.float64)
             if initial_distribution is None
             else np.asarray(initial_distribution, dtype=np.float64)
         )
-        cur = start @ np.linalg.matrix_power(transition_matrix, 1024)
-        acc = np.zeros(n_states, dtype=np.float64)
-        n_steps = 500
-        for _ in range(n_steps):
-            acc += cur
-            cur = cur @ transition_matrix
-        pi = acc / n_steps
+        p_pow = transition_matrix.astype(np.float64, copy=True)
+        cesaro = np.eye(n_states, dtype=np.float64)
+        for _ in range(30):
+            cesaro = 0.5 * (cesaro + cesaro @ p_pow)
+            p_pow = p_pow @ p_pow
+        pi = (start @ p_pow) @ cesaro
         pi = np.maximum(pi, 0.0)
         pi = pi / pi.sum()
 
