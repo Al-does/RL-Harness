@@ -105,6 +105,7 @@ def resolve_image(image: str | None) -> tuple[str, str]:
 def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
     """Hand off to the Pods backend with equivalent safety gates."""
     from devops.runpod.pods import provision as pods_provision
+    from harness.cli import build_parser as harness_parser
 
     print("  FALLBACK: launching equivalent Pods job after Serverless failure")
     # The Serverless image starts a queue worker. Pods need their own entrypoint.
@@ -117,9 +118,7 @@ def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
         LIBRARY_REPO_URL=cfg.LIBRARY_REPO_URL,
     )
     command = parse_run_command(args.run, args.run_name)
-    runtime = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    runtime.add_argument("--runtime")
-    options, _ = runtime.parse_known_args(command[2:])
+    options, _ = harness_parser().parse_known_args(command[1:])
     if options.runtime == "jax":
         # The pinned Pod base has Ray and Torch. Resolve the experiment's
         # locked CUDA group separately and include B2 for starter checkouts.

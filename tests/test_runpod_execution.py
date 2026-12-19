@@ -357,7 +357,7 @@ def test_portable_checkpoint_loads_without_ray(tmp_path):
         assert torch.allclose(restored.linear.weight, module.linear.weight)
 
 
-@pytest.mark.parametrize("runtime", ["", "--runtime jax", "--runtime=jax"])
+@pytest.mark.parametrize("runtime", ["", "--runtime jax", "--runtime=jax", "--runt jax"])
 def test_serverless_cold_start_timeout_falls_back_to_pods(
     tmp_path, monkeypatch, capsys, runtime
 ):
