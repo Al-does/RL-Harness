@@ -176,6 +176,11 @@ fi
 # --- ready --------------------------------------------------------------
 # --no-sync: validate the env exactly as synced above (incl. extra groups).
 uv run --no-sync python - <<'PY' || fail "torch CUDA validation failed"
+from importlib.util import find_spec
+
+if find_spec("torch") is None:
+    # JAX-only installs validate their accelerator below.
+    raise SystemExit(0)
 import torch
 
 print(
@@ -190,18 +195,22 @@ PY
 # A JAX CUDA plugin that cannot reach the GPU silently trains on CPU; refuse it.
 uv run --no-sync python - <<'PY' || fail "JAX CUDA validation failed"
 from importlib import metadata
+from importlib.util import find_spec
+import os
 
 plugins = sorted(
     name
     for dist in metadata.distributions()
     if (name := (dist.metadata["Name"] or "").lower().replace("_", "-")).startswith("jax-cuda")
 )
-if plugins:
+groups = os.environ.get("VAST_UV_SYNC_GROUPS", "").replace(",", " ").split()
+if plugins or "jax-cuda" in groups or find_spec("torch") is None:
     import jax
 
     print("jax", jax.__version__, "plugins", plugins, "backend", jax.default_backend())
     if jax.default_backend() != "gpu":
-        raise SystemExit("JAX CUDA plugin is installed but JAX cannot use the GPU")
+        raise SystemExit("JAX cannot use the rented GPU")
+    jax.jit(lambda value: value + 1)(jax.numpy.int32(1)).block_until_ready()
 PY
 touch "$READY_SENTINEL"
 log "env ready -> $READY_SENTINEL"

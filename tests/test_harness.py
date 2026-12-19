@@ -62,6 +62,7 @@ def test_run_context_defaults_to_seed_42_and_is_immutable(tmp_path):
 
 
 def test_detect_profile_uses_single_gpu_safe_cuda_layout(monkeypatch):
+    pytest.importorskip("torch")
     monkeypatch.setattr("torch.cuda.is_available", lambda: True)
     monkeypatch.setattr("torch.backends.mps.is_available", lambda: False)
 
@@ -404,7 +405,7 @@ def test_save_algorithm_checkpoint_supports_custom_root(
 def test_tune_single_trial_construction_uses_artifact_storage(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
 
@@ -434,7 +435,7 @@ def test_tune_single_trial_construction_uses_artifact_storage(
 def test_tune_checkpoint_callback_uploads_and_preserves_callbacks(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
     uploads = []
@@ -475,7 +476,7 @@ def test_tune_checkpoint_callback_uploads_and_preserves_callbacks(
 def test_tune_checkpoint_callback_drains_previous_upload_before_queueing(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
     events = []
@@ -517,7 +518,7 @@ def test_tune_checkpoint_callback_drains_previous_upload_before_queueing(
 def test_tune_checkpoint_callback_tolerates_upload_failure(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
 
@@ -554,7 +555,7 @@ def test_tune_checkpoint_callback_tolerates_upload_failure(
 def test_tune_checkpoint_callback_honors_disabled_run_policy(
     tmp_path, monkeypatch
 ):
-    from ray import tune
+    tune = pytest.importorskip("ray.tune")
 
     captured = {}
     uploads = []
@@ -656,6 +657,50 @@ def test_tune_runner_writes_compact_trial_summary(tmp_path, monkeypatch):
     assert progress[-1].get("env_runners/episode_return_mean") is None
     assert all("config/large/tree" not in row for row in progress)
     assert context.artifacts_dir.joinpath("metrics.jsonl").is_file()
+
+
+def test_jax_cuda_profile_queries_cuda_when_cpu_is_default(monkeypatch):
+    import jax
+    from harness.hardware import preflight_jax
+
+    cpu = jax.local_devices(backend="cpu")[0]
+
+    def devices(*, backend):
+        if backend == "cuda":
+            raise RuntimeError("CUDA unavailable")
+        return [cpu]
+
+    monkeypatch.setattr(jax, "local_devices", devices)
+    with pytest.raises(RuntimeError, match="could not initialize CUDA"):
+        preflight_jax("cuda4090")
+
+
+def test_jax_cli_selects_device_before_loading_recipe_without_legacy_imports(tmp_path):
+    package = tmp_path / "sample_study"
+    package.mkdir()
+    (package / "__init__.py").touch()
+    (package / "experiment.py").write_text(
+        "import sys\n"
+        "import jax, learners, losses\n"
+        "assert jax.config.jax_default_device.platform == 'cpu'\n"
+        "def run(context):\n"
+        "    assert context.hardware.name == 'cpu'\n"
+        "    assert 'torch' not in sys.modules and 'ray' not in sys.modules\n"
+    )
+    subprocess.run(
+        [
+            sys.executable, "-m", "harness.cli", "sample_study.experiment",
+            "--runtime", "jax", "--hardware", "cpu", "--smoke", "--run-id", "cpu",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+    manifest = json.loads(
+        (package / ".smoke/cpu/results/run_manifest.json").read_text()
+    )
+    assert manifest["status"] == "completed"
+    assert manifest["hardware"]["jax_backend"] == "cpu"
+    assert all(manifest["framework_versions"][name] for name in ("jax", "jaxlib", "optax"))
 
 
 def test_cli_loads_leaf_and_records_success(tmp_path, monkeypatch):

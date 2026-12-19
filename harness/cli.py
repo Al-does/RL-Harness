@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.util
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -21,7 +22,7 @@ from harness.artifacts import (
     start_run_manifest,
 )
 from harness.context import DEFAULT_SEED, RunContext, new_run_id
-from harness.hardware import PROFILES, HardwareProfile, detect_profile
+from harness.hardware import PROFILES, HardwareProfile, detect_profile, preflight_jax
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +163,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument(
+        "--runtime",
+        choices=("jax", "legacy"),
+        help="device preflight (defaults to JAX unless Ray is installed)",
+    )
+    parser.add_argument(
         "--smoke",
         action="store_true",
         help="request the experiment's minimal wiring-check budget",
@@ -207,6 +213,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--publish-smoke requires --smoke")
     if args.publish_smoke and args.upload_artifacts is False:
         parser.error("--publish-smoke cannot be combined with --no-upload-artifacts")
+    if args.runtime is None:
+        # Ray's scratch directory can appear as a namespace package on sys.path.
+        ray = importlib.util.find_spec("ray")
+        args.runtime = "legacy" if ray is not None and ray.origin else "jax"
+    if args.runtime == "jax":
+        import jax
+
+        device = preflight_jax(args.hardware_profile)
+        profile = args.hardware_profile
+        if profile == "auto":
+            profile = "cuda4090" if device.platform == "gpu" else "cpu"
+        with jax.default_device(device):
+            return _run(args, profile)
+    return _run(args, args.hardware_profile)
+
+
+def _run(args: argparse.Namespace, profile: str) -> int:
     experiment = load_experiment(args.experiment)
     context = make_run_context(
         experiment,
@@ -217,7 +240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         resume_from=args.resume_from,
         results_dir=args.results_dir,
         artifacts_dir=args.artifacts_dir,
-        hardware_profile=args.hardware_profile,
+        hardware_profile=profile,
     )
     upload_artifacts = (
         True
@@ -228,6 +251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         experiment,
         context,
         runtime_overrides={
+            "runtime": args.runtime,
             "hardware_profile": args.hardware_profile,
             "seed": args.seed,
             "smoke": args.smoke,

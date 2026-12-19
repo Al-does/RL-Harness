@@ -1,5 +1,35 @@
 # `losses/` — reusable objective primitives and Learner extensions
 
+## Functional JAX losses
+
+`losses.jax` supplies pure categorical policy math, masked PPO and
+`AuxiliaryLoss` hooks. An experiment can select extra fields from a batched
+step output for use only during training. For example, given a classifier
+target aligned with the decision but revealed on the next row:
+
+```python
+from learners.jax import make_ppo
+from losses.jax import linear_classifier
+
+def target(rows):
+    return rows.diagnostics, ~(rows.terminated | rows.truncated)
+
+head = linear_classifier("predict", 0.1, feature_dim, num_classes, target)
+ppo = make_ppo(env, model, config, auxiliary=(head,),
+               diagnostics=lambda step: step.pending_label)
+```
+
+Targets and boolean masks align with action rows [batch, time]. Supply
+finite inputs to the loss even on masked rows. For other objectives, pass
+`AuxiliaryLoss(name, weight, init, predict, target, loss)`. Each active
+namespace owns its parameters and returns one scalar loss per row for masked
+reduction. Empty masks contribute zero. Zero-weight terms skip initialization
+and evaluation. Heads share the model's sequence forward pass and can use
+`jax.lax.stop_gradient` inside `predict` to isolate encoder gradients.
+Test multiple heads, masks and zero-weight equivalence with inline fixtures.
+
+## RLlib losses
+
 This folder holds reusable tensor loss operations and composable extensions
 for RLlib Learners. Prefer pure tensor functions for loss math; use a mixin
 when an orthogonal objective must cooperate with RLlib's

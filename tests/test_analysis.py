@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
-from analysis.checkpoints import discover_checkpoints
+from analysis.checkpoints import discover_checkpoints, training_iteration_from_row
 from analysis.contexts import (
     discrete_context_count,
     iter_discrete_context_batches,
@@ -644,14 +645,21 @@ def test_checkpoint_discovery_uses_complete_directory_markers(tmp_path):
     tune = artifacts.tune_dir / "trial" / "checkpoint_000002"
     tune.mkdir(parents=True)
 
-    assert discover_checkpoints(artifacts) == [direct, tune]
+    for name in ("step_000000000016", ".saving-partial"):
+        path = artifacts.checkpoints_dir / name
+        path.mkdir()
+        (path / "metadata.json").touch()
+        (path / "state.bin").touch()
+    jax_checkpoint = artifacts.checkpoints_dir / "step_000000000016"
+    assert discover_checkpoints(artifacts) == [direct, jax_checkpoint, tune]
+    assert training_iteration_from_row({"updates": 2, "env_steps": 16}) == 2
 
 
 def test_module_only_loading_never_restores_algorithm(tmp_path, monkeypatch):
+    ray = pytest.importorskip("ray")
     from unittest.mock import MagicMock
     from ray.rllib.core.rl_module.rl_module import RLModule
     from analysis.checkpoints import load_module_only
-    import ray
 
     def forbid(*args, **kwargs):
         raise AssertionError("module-only loading must not start Ray or an Algorithm")
@@ -670,7 +678,7 @@ def test_module_only_loading_never_restores_algorithm(tmp_path, monkeypatch):
 
 
 def test_module_only_loading_rejects_wrong_paths_and_module_ids(tmp_path):
-    import pytest
+    pytest.importorskip("ray")
     from analysis.checkpoints import load_module_only
 
     (tmp_path / "algorithm_state.pkl").write_bytes(b"not a module")

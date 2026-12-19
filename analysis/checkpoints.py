@@ -1,4 +1,4 @@
-"""Generic run records and public RLlib checkpoint access."""
+"""Generic run records, checkpoint discovery and legacy RLlib readers."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def read_manifest(source: RunContext | RunArtifacts) -> dict[str, Any]:
 
 def training_iteration_from_row(row: Mapping[str, Any]) -> float | None:
     """Return a positive training iteration from compact or verbose rows."""
-    for key in ("iteration", "training_iteration"):
+    for key in ("iteration", "training_iteration", "updates"):
         value = row.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             if value > 0:
@@ -74,7 +74,7 @@ def discover_trial_configs(
 def discover_checkpoints(
     source: RunContext | RunArtifacts,
 ) -> list[Path]:
-    """Discover complete RLlib/Tune checkpoint directories."""
+    """Discover published JAX training checkpoints and RLlib/Tune checkpoints."""
     artifact_root = _paths(source).artifacts_dir
     if not artifact_root.exists():
         return []
@@ -87,7 +87,11 @@ def discover_checkpoints(
     for path in artifact_root.rglob("*"):
         if not path.is_dir():
             continue
-        if path.name.startswith("checkpoint_") or any(
+        if path.name.startswith("step_") and all(
+            (path / name).is_file() for name in ("metadata.json", "state.bin")
+        ):
+            checkpoints.add(path)
+        elif path.name.startswith("checkpoint_") or any(
             (path / marker).exists() for marker in markers
         ):
             checkpoints.add(path)
