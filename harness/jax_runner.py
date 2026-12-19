@@ -12,7 +12,7 @@ from typing import Any
 import jax
 import jax.numpy as jnp
 
-from harness.artifacts import RunArtifacts, record_result, update_run_manifest
+from harness.artifacts import RunArtifacts, update_run_manifest
 from harness.context import RunContext
 from harness.jax_checkpoints import restore_checkpoint, save_checkpoint
 from harness.seeding import seed_sequence_to_int
@@ -159,19 +159,15 @@ def run_jax(
             else:
                 subsequent_seconds += elapsed
                 subsequent_steps += count * batch
-            for index in range(count):
-                updates += 1
-                record_result(
-                    context,
-                    {
-                        "updates": updates,
-                        "env_steps": updates * batch,
-                        **{
-                            name: values[index].item()
-                            for name, values in metrics.items()
-                        },
-                    },
-                )
+            artifacts.append_results(
+                {
+                    "updates": step,
+                    "env_steps": step * batch,
+                    **{name: values[index].item() for name, values in metrics.items()},
+                }
+                for index, step in enumerate(range(updates + 1, updates + count + 1))
+            )
+            updates += count
         path = artifacts.checkpoints_dir / f"step_{updates * batch:012d}"
         checkpoint_start = perf_counter()
         save_checkpoint(

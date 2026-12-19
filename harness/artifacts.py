@@ -9,7 +9,7 @@ import os
 import platform
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime, timezone
 from importlib import metadata
@@ -202,13 +202,15 @@ class RunArtifacts:
 
     def append_result(self, result: Mapping[str, Any]) -> None:
         """Append flattened scalar metrics under ignored artifacts/."""
+        self.append_results((result,))
+
+    def append_results(self, results: Iterable[Mapping[str, Any]]) -> None:
+        """Open the metrics stream once per completed training chunk."""
         self.artifacts_dir.mkdir(parents=True, exist_ok=True)
-        flattened = {
-            "recorded_at": _utc_now(),
-            **flatten_scalar_metrics(result),
-        }
         with self.metrics_path.open("a") as handle:
-            handle.write(json.dumps(flattened, sort_keys=True) + "\n")
+            for result in results:
+                row = {"recorded_at": _utc_now(), **flatten_scalar_metrics(result)}
+                handle.write(json.dumps(row, sort_keys=True) + "\n")
 
     def append_jsonl(
         self,
