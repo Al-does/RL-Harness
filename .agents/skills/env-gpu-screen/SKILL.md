@@ -19,8 +19,13 @@ tearing down all rented GPUs.
 ## Prerequisites & Provisioning Rules
 
 Read `vast-provisioning` (and `vast-experiment-run` in your experiment repo,
-if present) before renting. Use `runpod-provisioning` as fallback if Vast
-supply is dry.
+if present) before renting. **Vast.ai is the primary backend for pure-JAX
+screening** because Vast bootstrap runs `uv sync --group jax-cuda` and
+validates JAX CUDA. The default RunPod Pod image
+(`devops/runpod/pods/Dockerfile`) ships PyTorch/RLlib without JAX and skips
+experiment dependency installation at startup, so only use
+`runpod-provisioning` as a fallback for PyTorch/RLlib screening (or when a
+JAX-enabled image is explicitly configured).
 
 - **Single cheap GPU:** rent 1× RTX 4090 (or a 24 GB near-equivalent per
   `vast-provisioning`, e.g., `RTX_3090`, `RTX_3090_TI`, `RTX_5090`, `L40S`,
@@ -30,9 +35,10 @@ supply is dry.
   track only your own instance ID(s), and only `destroy --id <your-id>`.
 - **Never dump raw instance metadata** (`vastai show instance --raw` leaks
   secrets); use `provision status` or `provision inspect <id>`.
-- **JAX is pre-installed at bootstrap** (`uv sync --group jax-cuda`), and
-  `--run` executes inside the activated `.venv` (do **not** prefix `--run`
-  with `uv run`).
+- **JAX on Vast:** Vast bootstrap runs `uv sync --group jax-cuda` by default,
+  and `--run` executes inside the activated `.venv` (do **not** prefix `--run`
+  with `uv run`). On RunPod Pods, do not assume JAX is installed unless using
+  a JAX-enabled image.
 - **Scope:** run 1–3 seeds (e.g., seeds 42–44) of pure-JAX screening:
   Transformer + matched-parameter Memoryless baseline (same observation
   encoding, no history leakage).
@@ -42,18 +48,26 @@ supply is dry.
 Never sit in a tight polling loop.
 
 1. **Launch** the screening run via `devops.vast.provision up` (pushed ref on
-   your experiment repo branch + required durability forwarding B2).
-2. **One 2–3 minute post-launch liveness check:** verify the box reached
-   readiness (`/root/.vast_ready`), the `tmux` `run` session is actually
-   executing (catches silently dropped `--run` commands and bootstrap
-   failures), and `nvidia-smi` shows active GPU utilization.
+   your experiment repo branch + required durability forwarding B2), or via
+   `devops.runpod.pods.provision up` when running a PyTorch/RLlib fallback on
+   RunPod Pods.
+2. **One 2–3 minute post-launch liveness check:**
+   - *Vast.ai:* verify the box reached readiness (`/root/.vast_ready`), the
+     `tmux` `run` session is actually executing (catches silently dropped
+     `--run` commands and bootstrap failures), and `nvidia-smi` shows active
+     GPU utilization.
+   - *RunPod Pods:* batch Pods do not use SSH/tmux or `/root/.vast_ready`;
+     verify placement and startup with
+     `uv run python -m devops.runpod.pods.provision status` and
+     `uv run python -m devops.runpod.pods.provision logs <POD_ID> --tail 100`.
 3. **Spaced reminders (15–30 minute intervals):** match check spacing to
-   expected pure-JAX runtime (e.g., 200M steps ≈ 1–3 min, 2B steps ≈ 20 min
-   on a 4090). Sleep between checks.
-4. **Read authoritative progress state only:** inspect actual progress files
-   (`condition_summary.json`, Tune progress / metrics JSON, `ps`, `nvidia-smi`),
-   **never** rely solely on `/root/run.log` (stale `/root/run.log` during
-   progressing runs has caused premature box destruction).
+   expected runtime (e.g., 200M JAX steps ≈ 1–3 min, 2B JAX steps ≈ 20 min on
+   a 4090). Sleep between checks.
+4. **Read authoritative progress state only:** on Vast, inspect actual
+   progress files (`condition_summary.json`, Tune progress / metrics JSON,
+   `ps`, `nvidia-smi`) — **never** rely solely on `/root/run.log` (stale
+   `/root/run.log` during progressing runs has caused premature box
+   destruction). On RunPod Pods, check `status` and container `logs`.
 
 ## Minimum-Intervention RL Optimization
 
@@ -84,12 +98,19 @@ Before concluding and waking `env-discovery-orchestrator`:
    publishes them), pushed to the experiment-repo launch branch, and (when
    required durability is enabled) B2 manifests / artifact uploads are
    verified.
-2. Confirm the box self-destructed or destroy it explicitly:
+2. Confirm the box/Pod self-destructed or destroy it explicitly via the
+   matching backend CLI:
    ```bash
+   # Vast.ai
    uv run --group devops python -m devops.vast.provision destroy --id <INSTANCE_ID> --yes
    uv run --group devops python -m devops.vast.provision status
+
+   # RunPod Pods (when used)
+   uv run python -m devops.runpod.pods.provision destroy --id <POD_ID> --yes
+   uv run python -m devops.runpod.pods.provision status
    ```
-   Confirm **zero active instances** remain from this session before exiting.
+   Confirm **zero active instances/Pods** remain from this session before
+   exiting (use `reap --yes` on RunPod if any managed Pod is orphaned).
 3. Write `<your-experiment-repo>/experiments/env_discovery/<slug>_<YYYY_MM>/gpu_screen/trainability_report.md`
    using `references/trainability_report_template.md`, assigning one verdict:
    - **`EASY`** — clean default recipe separates from Memoryless and approaches
