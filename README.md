@@ -68,9 +68,9 @@ Optional Backblaze B2 upload can mirror `artifacts/` and record URIs in
 
 - `harness/` — runtime context, device preflight, compiled update chunks,
   metrics, recoverable checkpoints, provenance and the CLI.
-- `learners/jax/` — streaming and whole-episode collectors, actor-critics,
-  generalized advantage estimation and PPO with Optax.
-- `losses/jax/` — policy distributions, PPO objectives and masked auxiliary losses.
+- `learners/jax/` — streaming and whole-episode collectors, MLP, GRU and
+  transformer policies, PPO and discrete SAC with Optax.
+- `losses/jax/` — categorical policies, PPO and SAC objectives and masked auxiliary losses.
 - `analysis/` — generic checkpoint, rollout, probe, metric, and plot tools.
 - `envs/` — pure JAX simulators, Gymnasium adapters and domain logic.
 - `devops/` — remote execution and infrastructure mechanics.
@@ -78,10 +78,13 @@ Optional Backblaze B2 upload can mirror `artifacts/` and record URIs in
 Dependencies point from experiment repos into this library. Generic packages
 never import named experiments.
 
-Compose an environment, model and `PPOConfig` in the experiment. Pass the
-result of `make_ppo` to the [host loop](harness/AGENTS.md#jax-lifecycle)
-via its `init`, `update` and `env_steps_per_update` attributes. Other algorithms
-can supply those directly. See the [model contract](learners/AGENTS.md) and
+Compose the environment, model and learner in the experiment. Both `make_ppo`
+and `make_sac` expose `init`, `update` and `env_steps_per_update` for the
+[host loop](harness/AGENTS.md#jax-lifecycle). Other algorithms can supply
+those directly. Use streaming PPO for mixed episode lengths. The
+[critic-free GRU](learners/AGENTS.md#full-episode-gru-and-critic-free-updates)
+and [discrete SAC](learners/AGENTS.md#discrete-sac) use complete, synchronized
+episodes. See the [model contract](learners/AGENTS.md) and
 [environment contract](envs/AGENTS.md) for extension points.
 
 ## Legacy RLlib recipes

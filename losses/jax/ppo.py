@@ -27,10 +27,14 @@ class Categorical:
         if not 0 <= self.epsilon <= 1:
             raise ValueError("epsilon must be in [0, 1]")
 
+    def policy_log_probs(self, logits):
+        """Tempered policy before uniform exploration."""
+        return jax.nn.log_softmax(logits.astype(jnp.float32) / self.temperature)
+
     def log_probs(self, logits):
-        scaled = logits.astype(jnp.float32) / self.temperature
         if self.epsilon == 0:
-            return jax.nn.log_softmax(scaled)
+            return self.policy_log_probs(logits)
+        scaled = logits.astype(jnp.float32) / self.temperature
         uniform = self.epsilon / scaled.shape[-1]
         return jnp.log((1 - self.epsilon) * jax.nn.softmax(scaled) + uniform)
 
@@ -42,6 +46,41 @@ class Categorical:
 
 def action_log_prob(log_probs, actions):
     return jnp.take_along_axis(log_probs, actions[..., None], axis=-1)[..., 0]
+
+
+def clipped_policy_loss(
+    log_probs,
+    actions,
+    old_log_prob,
+    advantages,
+    valid,
+    *,
+    clip_param,
+    entropy_coeff,
+    entropy_log_probs=None,
+):
+    """Masked clipped surrogate with optional separate entropy distribution.
+
+    Both likelihoods must include the same exploration mixture. Pass
+    entropy_log_probs to regularize the policy before exploration.
+    """
+    log_ratio = jnp.where(valid, action_log_prob(log_probs, actions) - old_log_prob, 0)
+    ratio = jnp.exp(log_ratio)
+    clipped = jnp.clip(ratio, 1.0 - clip_param, 1.0 + clip_param)
+    advantages = jnp.where(valid, advantages, 0)
+    surrogate = jnp.minimum(ratio * advantages, clipped * advantages)
+    policy_loss = -masked_mean(surrogate, valid)
+    if entropy_log_probs is None:
+        entropy_log_probs = log_probs
+    logs = jnp.where(valid[..., None], entropy_log_probs, 0)
+    finite_logs = jnp.where(jnp.isneginf(logs), 0.0, logs)
+    entropy = masked_mean(-(jnp.exp(logs) * finite_logs).sum(-1), valid)
+    return policy_loss - entropy_coeff * entropy, {
+        "policy_loss": policy_loss,
+        "entropy": entropy,
+        "approx_kl": masked_mean(ratio - 1.0 - log_ratio, valid),
+        "clip_fraction": masked_mean(ratio != clipped, valid),
+    }
 
 
 def ppo_loss(
@@ -59,19 +98,15 @@ def ppo_loss(
     entropy_coeff,
 ):
     """Clipped surrogate, capped squared value error and distribution entropy."""
-    log_ratio = action_log_prob(log_probs, actions) - old_log_prob
-    ratio = jnp.exp(log_ratio)
-    clipped = jnp.clip(ratio, 1.0 - clip_param, 1.0 + clip_param)
-    surrogate = jnp.minimum(ratio * advantages, clipped * advantages)
-    policy_loss = -masked_mean(surrogate, valid)
+    policy, metrics = clipped_policy_loss(
+        log_probs,
+        actions,
+        old_log_prob,
+        advantages,
+        valid,
+        clip_param=clip_param,
+        entropy_coeff=entropy_coeff,
+    )
     value_loss = masked_mean(jnp.minimum(jnp.square(values - targets), vf_clip), valid)
-    finite_logs = jnp.where(jnp.isneginf(log_probs), 0.0, log_probs)
-    entropy = masked_mean(-(jnp.exp(log_probs) * finite_logs).sum(-1), valid)
-    total = policy_loss + vf_coeff * value_loss - entropy_coeff * entropy
-    return total, {
-        "policy_loss": policy_loss,
-        "vf_loss": value_loss,
-        "entropy": entropy,
-        "approx_kl": masked_mean(ratio - 1.0 - log_ratio, valid),
-        "clip_fraction": masked_mean(ratio != clipped, valid),
-    }
+    metrics["vf_loss"] = value_loss
+    return policy + vf_coeff * value_loss, metrics

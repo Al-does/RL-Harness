@@ -2,7 +2,7 @@
 
 ## Functional JAX training
 
-`learners.jax` contains pure actor-critic models, collectors, GAE and PPO.
+`learners.jax` contains pure models, collectors, returns, PPO and discrete SAC.
 An experiment supplies a bound single-environment `reset(key)` and
 `step(key, state, action)` returning the pre-reset observation. For example,
 given a vector observation and discrete actions:
@@ -38,6 +38,69 @@ of both model inputs. See `losses/AGENTS.md` for auxiliary heads.
 
 Keep collection, updates and objective math on device. Keep runtime and
 domain imports outside these packages. Test with inline environments.
+
+### Full-episode GRU and critic-free updates
+
+`GRUActorCritic` uses unbounded history (`lookback=None`). Collect synchronized
+complete episodes. Each minibatch replays them from zero memory with current
+parameters and differentiates through the entire episode. For ordinary PPO,
+keep the default scalar value head. For Monte Carlo policy gradients, omit the
+head and select the critic-free objective explicitly.
+
+```python
+from learners.jax import GRUActorCritic, PPOConfig, make_ppo
+
+model = GRUActorCritic(obs_dim=8, num_actions=3, hidden_size=64,
+                       n_layers=2, with_value=False)
+config = PPOConfig(num_envs=32, num_steps=env.episode_length,
+                   collection="episodes", critic_free=True,
+                   num_epochs=1, num_minibatches=1)
+ppo = make_ppo(env, model, config)
+```
+
+`MLPActorCritic` and `TransformerActorCritic` also accept `with_value=False`.
+Policy-only models return `ModelOutput.value=None` and omit value parameters.
+Both termination and truncation end Monte Carlo reward-to-go. With
+`normalize_advantages=True`, the full batch of valid returns is standardized
+before shuffling episodes. GAE, bootstrapping and value settings are unused.
+One full-batch step gives the REINFORCE gradient plus the selected entropy
+bonus. Later minibatches use the clipped surrogate. Likelihood ratios include
+the configured exploration mixture. Critic-free entropy is measured on the
+tempered policy before mixing. Pass an explicit Optax optimizer to replace
+the default gradient clipping and Adam chain.
+
+For CPU probes, pass `model_snapshot=lambda state: state.params` to `run_jax`.
+On the CPU backend, recover decision-time embeddings on demand.
+
+```python
+from harness.jax_checkpoints import load_model_snapshot
+from learners.jax import evaluate_sequence
+
+params = load_model_snapshot(path, model.init(jax.random.key(0)))
+features = evaluate_sequence(model, params, obs, episode_ids).features
+```
+
+GRU features have shape [batch, time, hidden_size]. Widths above one use
+LayerNorm. A single unit exposes its raw hidden state to preserve the signal.
+Start each history at reset and change episode IDs at boundaries. Online
+`model.step` returns the same features and updated batch-leading memory.
+
+## Discrete SAC
+
+Use `make_sac(env, actor, critic, config)` with synchronized complete episodes.
+Set `with_value=False` on shared models. Actor logits parameterize the policy
+and each independent critic predicts one scaled Q per action. The actor lives
+in `state.params`. Take a full runner checkpoint to resume with replay, both
+critics, targets, optimizers, temperature and PRNG state.
+
+`SACConfig` counts replay capacity and minibatches in episodes. Each update
+collects `num_envs` episodes, then runs `gradient_steps` updates on `batch_size`
+episodes sampled with replacement. Set `target_entropy` in nats to learn
+alpha from a positive initial value. Omit it for fixed alpha, including zero.
+Keep the sampling distribution's temperature separate from this coefficient.
+If replay memory dominates, pass paired pure `pack_replay` and `unpack_replay`
+functions that round-trip the episode-leading `SACBatch`. Keep the pre-reset
+final observation and bootstrap mask when bootstrapping time limits.
 
 ## Legacy RLlib layout
 

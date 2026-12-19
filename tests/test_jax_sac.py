@@ -1,0 +1,249 @@
+"""Discrete SAC objectives, causal replay and full runner continuation on CPU."""
+
+import json
+from dataclasses import asdict, replace
+from typing import NamedTuple
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import optax
+import pytest
+
+from harness import RunContext
+from harness.artifacts import RunArtifacts
+from harness.jax_runner import run_jax
+from learners.jax import MLPActorCritic, ModelOutput
+from learners.jax.sac import EpisodeReplay, SACConfig, make_sac
+from losses.jax import Categorical
+from losses.jax.sac import actor_loss, alpha_loss, critic_loss, critic_targets
+
+
+def test_discrete_expectation_gradients_and_action_regression():
+    probabilities = jnp.array([[[1.0, 0.0], [0.25, 0.75]]])
+    logs = jnp.log(probabilities)
+    q1 = jnp.array([[[3.0, 6.0], [2.0, 8.0]]])
+    q2 = jnp.array([[[4.0, 5.0], [5.0, 4.0]]])
+    entropy = -(0.25 * np.log(0.25) + 0.75 * np.log(0.75))
+    soft_value = 0.25 * 2 + 0.75 * 4 + 0.3 * entropy
+    reward = jnp.array([[1.0, 2.0]])
+
+    def targets(policy, critic):
+        return critic_targets(reward, policy, critic, q2, gamma=0.5, alpha=0.3)
+
+    np.testing.assert_allclose(targets(logs, q1), [[1 + 0.5 * soft_value, 2]])
+    for grad in jax.grad(lambda p, q: targets(p, q).sum(), (0, 1))(logs, q1):
+        np.testing.assert_array_equal(grad, 0)
+    loss, metrics = actor_loss(logs, q1, q2, 0.3)
+    np.testing.assert_allclose(loss, -(3 + soft_value) / 2)
+    np.testing.assert_allclose(metrics["policy_entropy"], entropy / 2)
+    grad = jax.grad(lambda q: actor_loss(logs, q, q2, 0.3)[0])(q1)
+    np.testing.assert_array_equal(grad, 0)
+    assert jax.grad(alpha_loss)(0.0, 0.1, 0.2) < 0
+    assert jax.grad(alpha_loss)(0.0, 0.3, 0.2) > 0
+    actions = jnp.array([[0, 1]])
+    loss = critic_loss(q1, q2, actions, reward, q_scale=0.5)
+    assert loss == (2.5**2 + 7**2 + 3.5**2 + 3**2) / 2
+
+
+class Step(NamedTuple):
+    obs: jax.Array
+    state: jax.Array
+    reward: jax.Array
+    terminated: jax.Array
+    truncated: jax.Array
+
+
+class Counter:
+    episode_length = 2
+    num_actions = 2
+
+    def __init__(self, terminate=False):
+        self.terminate = terminate
+
+    def reset(self, key):
+        return jnp.ones(1, jnp.float32), jnp.int32(0)
+
+    def step(self, key, state, action):
+        t = state + 1
+        done = t == self.episode_length
+        return Step(
+            jnp.float32(t + 1)[None], t, jnp.float32(1), done & self.terminate, done
+        )
+
+
+class Cumulative:
+    """Both actions predict the same weighted cumulative observation."""
+
+    lookback = 2
+
+    def init(self, key):
+        return jnp.float32(1.0)
+
+    def initial_memory(self, batch_size):
+        return jnp.zeros(batch_size, jnp.float32)
+
+    def step(self, params, memory, obs):
+        total = memory + obs[:, 0]
+        score = total * params
+        return ModelOutput(jnp.stack((score, score), -1), -score), total
+
+
+@pytest.mark.parametrize(
+    "bootstrap,terminate", [(False, False), (True, False), (True, True)]
+)
+def test_fixed_alpha_causal_bootstrap_and_update_order(bootstrap, terminate):
+    model = Cumulative()
+    config = SACConfig(
+        num_envs=1,
+        num_steps=2,
+        replay_capacity=1,
+        batch_size=1,
+        gradient_steps=1,
+        gamma=0.5,
+        tau=0.25,
+        q_scale=0.5,
+        alpha=0,
+        bootstrap_truncations=bootstrap,
+    )
+    sac = make_sac(
+        Counter(terminate), model, model, config, critic_optimizer=optax.sgd(0.1)
+    )
+    state, metrics = jax.jit(sac.update)(sac.init(jax.random.key(7)))
+    # Prefix sums 1, 3, 6 predict Q = 2, 6, 12. Scaled TD targets are 2
+    # and either 3.5 (pre-reset bootstrap) or 0.5 (finite horizon/terminal).
+    error = 3 - (3.5 if bootstrap and not terminate else 0.5)
+    updated = 1 - 0.1 * (-1 + 3 * error)
+    np.testing.assert_allclose(metrics["critic_loss"], 1 + error**2)
+    np.testing.assert_allclose(state.critics, updated)
+    np.testing.assert_allclose(state.targets, 0.75 + 0.25 * updated)
+    np.testing.assert_allclose(metrics["actor_loss"], -4 * updated)
+    assert state.log_alpha is state.alpha_opt is None
+    assert metrics["alpha"] == 0
+
+
+def test_fixed_positive_alpha_uses_policy_temperature_on_action_rows_only():
+    actor = MLPActorCritic(1, 2, hidden_sizes=())
+    config = SACConfig(1, 2, 1, 1, 1, alpha=0.2, bootstrap_truncations=True)
+    sac = make_sac(
+        Counter(),
+        actor,
+        Cumulative(),
+        config,
+        distribution=Categorical(temperature=2.0),
+        actor_optimizer=optax.sgd(0.1),
+    )
+    initial = sac.init(jax.random.key(3))
+    params = dict(initial.params, policy=(jnp.array([[2.0, 0.0]]), jnp.zeros(2)))
+    state, metrics = jax.jit(sac.update)(initial._replace(params=params))
+    # Only the two decisions contribute, excluding the final bootstrap row.
+    logits = np.array([1.0, 2.0])
+    p = 1 / (1 + np.exp(-logits))
+    entropy = -(p * np.log(p) + (1 - p) * np.log(1 - p)).mean()
+    np.testing.assert_allclose(metrics["policy_entropy"], entropy, atol=1e-6)
+    np.testing.assert_allclose(metrics["alpha"], 0.2)
+    # Equal Q values leave only the entropy gradient on the actor.
+    assert state.params["policy"][0][0, 0] < 2
+    assert state.log_alpha is state.alpha_opt is None
+
+
+def test_episode_replay_samples_only_written_rows_and_wraps_in_lockstep():
+    data = jnp.zeros((3, 2), jnp.int32)
+    replay = EpisodeReplay((data, data), jnp.int32(0), jnp.int32(0))
+    first = jnp.arange(1, 5).reshape(2, 2)
+    replay = replay.insert((first, -first))
+    rows, negatives = replay.sample(jax.random.key(1), 32)
+    np.testing.assert_array_equal(rows, -negatives)
+    assert np.all(np.isin(rows[:, 0], [1, 3]))
+    replay = replay.insert((first + 4, -first - 4))
+    assert replay.position == 1 and replay.size == 3
+    np.testing.assert_array_equal(replay.data[0], [[7, 8], [3, 4], [5, 6]])
+    np.testing.assert_array_equal(replay.data[0], -replay.data[1])
+
+
+def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(tmp_path):
+    model = MLPActorCritic(1, 2, hidden_sizes=(4,), with_value=False)
+    config = SACConfig(
+        num_envs=2,
+        num_steps=2,
+        replay_capacity=5,
+        batch_size=4,
+        gradient_steps=3,
+        alpha=0.2,
+        target_entropy=0.3,
+    )
+    sac = make_sac(
+        Counter(),
+        model,
+        model,
+        config,
+        distribution=Categorical(temperature=1.5),
+        pack_replay=lambda b: b._replace(obs=b.obs.astype(jnp.uint8)),
+        unpack_replay=lambda b: b._replace(obs=b.obs.astype(jnp.float32)),
+    )
+    assert sac.env_steps_per_update == 4
+
+    def train(name, steps, chunk_size, resume_from=None):
+        root = tmp_path / name
+        context = RunContext(
+            root,
+            root / "results",
+            root / "artifacts",
+            smoke=True,
+            resume_from=resume_from,
+        )
+        result = run_jax(
+            context,
+            init=sac.init,
+            update=sac.update,
+            target_env_steps=steps,
+            env_steps_per_update=sac.env_steps_per_update,
+            chunk_size=chunk_size,
+            metadata=asdict(config),
+            model_snapshot=lambda state: state.params,
+        )
+        path = RunArtifacts.from_context(context).metrics_path
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        for row in rows:
+            del row["recorded_at"]
+        return result, rows
+
+    full, rows = train("full", 20, 4)
+    partial, before = train("partial", 12, 2)
+    resumed, after = train("resumed", 20, 3, partial.checkpoints[-1])
+    assert before + after == rows
+    assert [row["replay_size"] for row in rows] == [2, 4, 5, 5, 5]
+    assert all(row["gradient_updates"] == 3 for row in rows)
+    assert resumed.updates == 5 and resumed.env_steps == 20
+    assert resumed.state.replay.data.obs.dtype == jnp.uint8
+    assert resumed.state.log_alpha < np.log(config.alpha)
+    assert not np.array_equal(
+        resumed.state.critics[0]["policy"][0], resumed.state.critics[1]["policy"][0]
+    )
+    assert jax.tree.structure(resumed.state) == jax.tree.structure(full.state)
+    for actual, expected in zip(
+        jax.tree.leaves(resumed.state), jax.tree.leaves(full.state), strict=True
+    ):
+        if jnp.issubdtype(actual.dtype, jax.dtypes.prng_key):
+            actual, expected = (
+                jax.random.key_data(actual),
+                jax.random.key_data(expected),
+            )
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"replay_capacity": 1},
+        {"gradient_steps": 0},
+        {"alpha": -0.1},
+        {"target_entropy": 0.3},
+        {"alpha": 0.2, "target_entropy": np.nan},
+        {"q_scale": 0.0},
+        {"tau": 1.1},
+    ],
+)
+def test_invalid_sac_settings(kwargs):
+    with pytest.raises(ValueError):
+        replace(SACConfig(2, 2, 2, 1, 1), **kwargs)

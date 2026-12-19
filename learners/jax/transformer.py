@@ -14,7 +14,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
-from .models import ModelOutput
+from .models import ModelOutput, _dense, _layer_norm, _layer_norm_params, _linear, heads
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class TransformerActorCritic:
     n_layers: int = 3
     n_heads: int = 4
     context_len: int = 32
+    with_value: bool = True
 
     def __post_init__(self) -> None:
         if min(self.obs_dim, self.num_actions, self.d_model, self.n_layers,
@@ -68,19 +69,6 @@ class TransformerActorCritic:
         return ModelOutput(*heads(params, embedding), embedding)
 
 
-def _linear(key: jax.Array, fan_in: int, fan_out: int) -> dict[str, jax.Array]:
-    bound = 1.0 / math.sqrt(fan_in)
-    w_key, b_key = jax.random.split(key)
-    return {
-        "w": jax.random.uniform(w_key, (fan_in, fan_out), minval=-bound, maxval=bound),
-        "b": jax.random.uniform(b_key, (fan_out,), minval=-bound, maxval=bound),
-    }
-
-
-def _layer_norm_params(width: int) -> dict[str, jax.Array]:
-    return {"scale": jnp.ones(width), "bias": jnp.zeros(width)}
-
-
 def init_params(spec: TransformerActorCritic, key: jax.Array) -> dict:
     """PyTorch-default (Kaiming-uniform) initialisation."""
 
@@ -99,23 +87,15 @@ def init_params(spec: TransformerActorCritic, key: jax.Array) -> dict:
                 "fc2": _linear(k3, 4 * d, d),
             }
         )
-    return {
+    params = {
         "input": _linear(keys[0], spec.obs_dim, d),
         "blocks": blocks,
         "final_norm": _layer_norm_params(d),
         "policy": _linear(keys[1], d, spec.num_actions),
-        "value": _linear(keys[2], d, 1),
     }
-
-
-def _dense(p, x):
-    return x @ p["w"] + p["b"]
-
-
-def _layer_norm(p, x, eps: float = 1e-5):
-    mean = x.mean(-1, keepdims=True)
-    var = ((x - mean) ** 2).mean(-1, keepdims=True)
-    return (x - mean) * jax.lax.rsqrt(var + eps) * p["scale"] + p["bias"]
+    if spec.with_value:
+        params["value"] = _linear(keys[2], d, 1)
+    return params
 
 
 def _rope(x: jax.Array, positions: jax.Array) -> jax.Array:
@@ -155,12 +135,6 @@ def _attend(spec, block, x, query, keys, values, mask):
     weights = jax.nn.softmax(jnp.where(mask, scores, -jnp.inf), axis=-1)
     output = (weights @ values).swapaxes(0, 1).reshape(x.shape)
     return _mlp(block, x + _dense(block["proj"], output))
-
-
-def heads(params: dict, embedding: jax.Array) -> tuple[jax.Array, jax.Array]:
-    logits = _dense(params["policy"], embedding)
-    value = _dense(params["value"], embedding)[..., 0]
-    return logits, value
 
 
 def encode_window(

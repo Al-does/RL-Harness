@@ -10,7 +10,13 @@ import jax
 import jax.numpy as jnp
 import optax
 
-from losses.jax import AuxiliaryLoss, Categorical, masked_mean, ppo_loss
+from losses.jax import (
+    AuxiliaryLoss,
+    Categorical,
+    clipped_policy_loss,
+    masked_mean,
+    ppo_loss,
+)
 
 from .collection import (
     History,
@@ -21,12 +27,16 @@ from .collection import (
     initial_rollout,
 )
 from .models import ActorCritic, evaluate_sequence
-from .returns import gae
+from .returns import discounted_returns, gae
 
 
 @dataclass(frozen=True)
 class PPOConfig:
-    """One update collects num_envs sequences and shuffles them intact."""
+    """One update collects num_envs sequences and shuffles them intact.
+
+    critic_free requires complete episodes and a model without a value head.
+    It uses Monte Carlo returns, ignoring GAE, bootstrap and value settings.
+    """
 
     num_envs: int
     num_steps: int
@@ -43,10 +53,13 @@ class PPOConfig:
     entropy_coeff: float = 0.01
     learning_rate: float = 3e-4
     max_grad_norm: float = 0.5
+    critic_free: bool = False
 
     def __post_init__(self):
         if self.collection not in ("streaming", "episodes"):
             raise ValueError("collection must be 'streaming' or 'episodes'")
+        if self.critic_free and self.collection != "episodes":
+            raise ValueError("critic_free requires complete episodes")
         sizes = self.num_envs, self.num_steps, self.num_epochs, self.num_minibatches
         if any(not isinstance(n, int) or n < 1 for n in sizes):
             raise ValueError("Rollout and optimizer counts must be positive integers")
@@ -89,25 +102,37 @@ class _Batch(NamedTuple):
     trajectory: Trajectory
     history: History | None
     advantages: jax.Array
-    targets: jax.Array
+    targets: jax.Array | None
 
 
 def _prepare_batch(config, trajectory, history):
-    advantages, targets = gae(
-        trajectory.reward,
-        trajectory.value,
-        trajectory.next_value,
-        trajectory.terminated,
-        trajectory.truncated,
-        gamma=config.gamma,
-        gae_lambda=config.gae_lambda,
-        bootstrap_truncations=config.bootstrap_truncations,
-        valid=trajectory.valid,
-    )
+    if (trajectory.value is None) != config.critic_free:
+        raise ValueError("step must return value=None exactly when critic_free=True")
+    if config.critic_free:
+        advantages = discounted_returns(
+            trajectory.reward,
+            trajectory.terminated,
+            trajectory.truncated,
+            gamma=config.gamma,
+            valid=trajectory.valid,
+        )
+        targets = None
+    else:
+        advantages, targets = gae(
+            trajectory.reward,
+            trajectory.value,
+            trajectory.next_value,
+            trajectory.terminated,
+            trajectory.truncated,
+            gamma=config.gamma,
+            gae_lambda=config.gae_lambda,
+            bootstrap_truncations=config.bootstrap_truncations,
+            valid=trajectory.valid,
+        )
     if config.normalize_advantages:
         centered = advantages - masked_mean(advantages, trajectory.valid)
         std = jnp.sqrt(masked_mean(centered**2, trajectory.valid))
-        advantages = centered / jnp.maximum(std, 1e-4)
+        advantages = jnp.where(trajectory.valid, centered / jnp.maximum(std, 1e-4), 0)
     return _Batch(trajectory, history, advantages, targets)
 
 
@@ -119,10 +144,12 @@ def _sequence(model, params, batch):
         obs = jnp.concatenate((prefix.obs, obs), axis=1)
         ids = jnp.concatenate((prefix.episode_id, ids), axis=1)
     output = evaluate_sequence(model, params, obs, ids)
-    if output.value.shape != ids.shape or output.logits.shape[:-1] != ids.shape:
-        raise ValueError(
-            "sequence must return value [B,L] and logits [B,L,A] for all inputs"
-        )
+    if (output.value is None) != (batch.trajectory.value is None):
+        raise ValueError("sequence and step must agree on the presence of a value head")
+    if output.value is not None and output.value.shape != ids.shape:
+        raise ValueError("sequence must return value [B,L] or None")
+    if output.logits.shape[:-1] != ids.shape:
+        raise ValueError("sequence must return logits [B,L,A] for all inputs")
     if prefix is not None:
         output = jax.tree.map(lambda x: x[:, model.lookback :], output)
     return output
@@ -165,8 +192,10 @@ def make_ppo(
     learning rates. diagnostics(batched_step_output) selects extra trajectory
     fields for target adapters. Metrics and counts describe one update.
     """
-    if not isinstance(model.lookback, int) or model.lookback < 0:
-        raise ValueError("model.lookback must be a nonnegative integer")
+    if model.lookback is not None and (
+        not isinstance(model.lookback, int) or model.lookback < 0
+    ):
+        raise ValueError("model.lookback must be a nonnegative integer or None")
     terms = tuple(term for term in auxiliary if term.weight)
     if len({term.name for term in terms}) != len(terms):
         raise ValueError("Active auxiliary namespaces must be unique")
@@ -202,19 +231,32 @@ def make_ppo(
         params, aux_params = trainable
         trajectory = batch.trajectory
         output = _sequence(model, params, batch)
-        total, metrics = ppo_loss(
-            distribution.log_probs(output.logits),
-            output.value.astype(jnp.float32),
-            trajectory.action,
-            trajectory.log_prob,
-            batch.advantages,
-            batch.targets,
-            trajectory.valid,
+        objective = dict(
+            log_probs=distribution.log_probs(output.logits),
+            actions=trajectory.action,
+            old_log_prob=trajectory.log_prob,
+            advantages=batch.advantages,
+            valid=trajectory.valid,
             clip_param=config.clip_param,
-            vf_coeff=config.vf_coeff,
-            vf_clip=config.vf_clip,
             entropy_coeff=config.entropy_coeff,
         )
+        if config.critic_free:
+            entropy_logs = (
+                distribution.policy_log_probs(output.logits)
+                if distribution.epsilon
+                else None
+            )
+            total, metrics = clipped_policy_loss(
+                **objective, entropy_log_probs=entropy_logs
+            )
+        else:
+            total, metrics = ppo_loss(
+                **objective,
+                values=output.value.astype(jnp.float32),
+                targets=batch.targets,
+                vf_coeff=config.vf_coeff,
+                vf_clip=config.vf_clip,
+            )
         for term in terms:
             contribution, stats = term.evaluate(
                 aux_params[term.name], output, trajectory
@@ -268,13 +310,13 @@ def make_ppo(
             metrics[f"{name}/loss"] = (counts * losses).sum() / jnp.maximum(
                 counts.sum(), 1
             )
-        finished = trajectory.terminated | trajectory.truncated
+        finished = trajectory.valid & (trajectory.terminated | trajectory.truncated)
         metrics.update(
             gradient_updates=jnp.int32(config.num_epochs * config.num_minibatches),
             episodes=finished.sum(),
-            episode_return_sum=trajectory.episode_return.sum(),
+            episode_return_sum=jnp.where(finished, trajectory.episode_return, 0).sum(),
             episode_return_mean=masked_mean(trajectory.episode_return, finished),
-            reward_mean=trajectory.reward.mean(),
+            reward_mean=masked_mean(trajectory.reward, trajectory.valid),
         )
         return PPOState(params, aux_params, opt_state, rollout, key), metrics
 
