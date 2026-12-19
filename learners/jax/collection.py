@@ -32,12 +32,12 @@ class Trajectory(NamedTuple):
     episode_id: jax.Array
     action: jax.Array
     log_prob: jax.Array
-    value: jax.Array
+    value: jax.Array | None
     reward: jax.Array
     terminated: jax.Array
     truncated: jax.Array
     next_obs: jax.Array
-    next_value: jax.Array
+    next_value: jax.Array | None
     episode_return: jax.Array  # zero unless this transition ended the episode
     valid: jax.Array
     diagnostics: Any
@@ -48,6 +48,8 @@ def _reset(env, key, batch_size):
 
 
 def initial_rollout(env, model: ActorCritic, key, num_envs: int) -> Rollout:
+    if model.lookback is None:
+        raise ValueError("Models with unbounded history require complete episodes")
     obs, state = _reset(env, key, num_envs)
     shape = (num_envs, model.lookback)
     history = History(
@@ -83,8 +85,11 @@ def _transition(env, model, params, distribution, diagnostics, obs, state, memor
     action_key, env_key = jax.random.split(key)
     output, memory = model.step(params, memory, obs)
     shape = (obs.shape[0],)
-    if output.value.shape != shape or output.logits.shape[:-1] != shape:
-        raise ValueError("step must return value [B] and logits [B,A]")
+    value = None if output.value is None else output.value.astype(jnp.float32)
+    if value is not None and value.shape != shape:
+        raise ValueError("step must return value [B] or None")
+    if output.logits.shape[:-1] != shape:
+        raise ValueError("step must return logits [B,A]")
     if output.logits.shape[-1] != getattr(env, "num_actions", output.logits.shape[-1]):
         raise ValueError("Policy action count must match env.num_actions")
     action, score = distribution.sample(action_key, output.logits)
@@ -100,11 +105,13 @@ def _transition(env, model, params, distribution, diagnostics, obs, state, memor
     if out.terminated.dtype != jnp.bool_ or out.truncated.dtype != jnp.bool_:
         raise ValueError("Expected boolean terminated and truncated")
     extra = () if diagnostics is None else diagnostics(out)
-    return out, memory, action, score, output.value.astype(jnp.float32), extra
+    return out, memory, action, score, value, extra
 
 
 def _batch_major(rows, last_value):
     rows = jax.tree.map(lambda x: x.swapaxes(0, 1), rows)
+    if rows.value is None:
+        return rows
     following = jnp.concatenate((rows.value[:, 1:], last_value[:, None]), axis=1)
     next_value = jnp.where(rows.truncated, rows.next_value, following)
     return rows._replace(next_value=jnp.where(rows.terminated, 0, next_value))
@@ -145,6 +152,8 @@ def collect_streaming(
         )
         done = out.terminated | out.truncated
         total = returns + out.reward.astype(jnp.float32)
+        if value is None:
+            raise ValueError("Streaming requires a value head for bootstrap")
         bootstrap = jnp.zeros_like(value)
         if bootstrap_truncations:
             bootstrap = jax.lax.cond(
@@ -222,6 +231,7 @@ def collect_episodes(
 
     Requires every episode to end exactly at num_steps. Use streaming for
     early exits or continuing environments. No per-step reset or cache clears.
+    Policy-only models omit value and next_value, including truncation bootstrap.
     """
     if getattr(env, "episode_length", num_steps) != num_steps:
         raise ValueError("Whole-episode num_steps must equal env.episode_length")
@@ -244,8 +254,8 @@ def collect_episodes(
             out.terminated,
             out.truncated,
             out.obs,
-            jnp.zeros_like(value),
-            jnp.zeros_like(value),
+            None if value is None else jnp.zeros_like(value),
+            jnp.zeros(num_envs, jnp.float32),
             jnp.ones_like(out.terminated),
             extra,
         )
@@ -254,6 +264,11 @@ def collect_episodes(
     (obs, _, memory), rows = jax.lax.scan(
         step, (obs, state, memory), jax.random.split(scan_key, num_steps)
     )
+    rows = rows._replace(
+        episode_return=rows.episode_return.at[-1].set(rows.reward.sum(0))
+    )
+    if rows.value is None:
+        return _batch_major(rows, None)
     final = jnp.zeros(num_envs, jnp.float32)
     if bootstrap_truncations:
         final = jax.lax.cond(
@@ -261,8 +276,5 @@ def collect_episodes(
             lambda: model.step(params, memory, obs)[0].value.astype(jnp.float32),
             lambda: final,
         )
-    rows = rows._replace(
-        next_value=rows.next_value.at[-1].set(final),
-        episode_return=rows.episode_return.at[-1].set(rows.reward.sum(0)),
-    )
+    rows = rows._replace(next_value=rows.next_value.at[-1].set(final))
     return _batch_major(rows, final)

@@ -1,5 +1,6 @@
 """Device-side PPO with small inline environments and independent reference math."""
 
+import json
 from typing import NamedTuple
 
 import numpy as np
@@ -10,12 +11,19 @@ optax = pytest.importorskip("optax")
 
 import jax.numpy as jnp  # noqa: E402
 
+from harness import RunContext  # noqa: E402
+from harness.artifacts import RunArtifacts  # noqa: E402
+from harness.jax_checkpoints import load_model_snapshot  # noqa: E402
+from harness.jax_runner import run_jax  # noqa: E402
 from learners.jax import (  # noqa: E402
+    GRUActorCritic,
     MLPActorCritic,
     ModelOutput,
     PPOConfig,
+    TransformerActorCritic,
     collect_episodes,
     collect_streaming,
+    discounted_returns,
     evaluate_sequence,
     gae,
     initial_rollout,
@@ -24,6 +32,7 @@ from learners.jax import (  # noqa: E402
 from losses.jax import (  # noqa: E402
     Categorical,
     action_log_prob,
+    clipped_policy_loss,
     linear_classifier,
     masked_mean,
     ppo_loss,
@@ -100,6 +109,82 @@ def test_gae_cuts_traces_and_separates_bootstrap_from_episode_end():
     np.testing.assert_allclose(advantages, targets)
     no_bootstrap, _ = gae(**args, bootstrap_truncations=False)
     np.testing.assert_allclose(no_bootstrap[:, 0], [1, 1, 7, 1])
+
+
+def test_monte_carlo_returns_cut_on_ends_and_padding():
+    rewards = jnp.array([[1, 2, 4, 6, 8], [3, 2, jnp.nan, 2, 4]])
+    valid = jnp.isfinite(rewards)
+    terminated = jnp.zeros_like(valid).at[0, 1].set(True)
+    truncated = jnp.zeros_like(valid).at[0, 2].set(True)
+    returns = discounted_returns(rewards, terminated, truncated, gamma=0.5, valid=valid)
+    np.testing.assert_allclose(returns, [[2, 2, 4, 10, 8], [4, 2, 0, 4, 4]])
+
+
+def test_gru_applies_reset_to_recurrent_candidate_including_bias():
+    model = GRUActorCritic(1, 2, hidden_size=2)
+    params = model.init(jax.random.key(7))
+    inputs, recurrent = params["blocks"][0]
+    # Constant gates r=1/2, z=3/4. Both candidate projections have biases.
+    inputs["w"] = jnp.zeros((2, 6))
+    inputs["b"] = jnp.array([0, 0, np.log(3), np.log(3), 1, -1])
+    recurrent["w"] = jnp.zeros((2, 6)).at[:, 4:].set(jnp.eye(2))
+    recurrent["b"] = jnp.array([0, 0, 0, 0, -1, 2], jnp.float32)
+    previous = jnp.array([[[0.2, 0.4]]])
+    _, memory = model.step(params, previous, jnp.ones((1, 1)))
+    expected = 0.75 * np.array([0.2, 0.4]) + 0.25 * np.tanh([0.6, 0.2])
+    np.testing.assert_allclose(memory[0, 0], expected, atol=1e-6)
+
+
+def test_gru_replays_each_episode_and_backpropagates_only_since_reset():
+    model = GRUActorCritic(2, 3, hidden_size=5, n_layers=2)
+    key, data = jax.random.split(jax.random.key(12))
+    params = model.init(key)
+    obs = jax.random.normal(data, (2, 5, 2))
+    ids = jnp.array([[-1, 0, 0, 1, 1], [0, 0, 0, 0, 0]], jnp.int32)
+    output = evaluate_sequence(model, params, obs, ids)
+    assert output.features.shape == (2, 5, 5)
+    assert output.value.shape == (2, 5)
+
+    # A fresh two-step inference must reproduce the end of the reset row.
+    memory = model.initial_memory(1)
+    for t in (3, 4):
+        step, memory = model.step(params, memory, obs[:1, t])
+        np.testing.assert_allclose(step.logits, output.logits[:1, t], atol=1e-6)
+        np.testing.assert_allclose(step.value, output.value[:1, t], atol=1e-6)
+
+    def final_logit(inputs):
+        return evaluate_sequence(model, params, inputs, ids).logits[:, -1, 0].sum()
+
+    grad = jax.grad(final_logit)(obs)
+    np.testing.assert_array_equal(grad[0, :3], 0)
+    assert np.linalg.norm(grad[0, 3]) > 0
+    assert np.linalg.norm(grad[1, 0]) > 0
+
+
+def test_masked_policy_surrogate_excludes_padding_from_gradients_and_metrics():
+    logits = jnp.log(jnp.array([[0.9, 0.1], [0.1, 0.9], [0.5, 0.5], [0.1, 0.9]]))
+
+    def objective(x, valid):
+        return clipped_policy_loss(
+            jax.nn.log_softmax(x),
+            jnp.zeros(4, jnp.int32),
+            jnp.log(jnp.array([0.5, 0.5, 0.5, 0.0])),
+            jnp.array([1.0, -1.0, 3.0, jnp.nan]),
+            valid,
+            clip_param=0.2,
+            entropy_coeff=0.0,
+        )
+
+    valid = jnp.arange(4) < 3
+    (loss, metrics), grad = jax.value_and_grad(objective, has_aux=True)(logits, valid)
+    np.testing.assert_allclose(loss, (-1.2 + 0.8 - 3) / 3, rtol=1e-6)
+    np.testing.assert_allclose(grad, [[0, 0], [0, 0], [-0.5, 0.5], [0, 0]])
+    np.testing.assert_allclose(metrics["clip_fraction"], 2 / 3)
+    np.testing.assert_allclose(metrics["approx_kl"], -np.log(1.8 * 0.2) / 3, rtol=1e-6)
+    entropy = -(0.9 * np.log(0.9) + 0.1 * np.log(0.1))
+    np.testing.assert_allclose(metrics["entropy"], (2 * entropy + np.log(2)) / 3)
+    empty_loss, empty = objective(logits, jnp.zeros_like(valid))
+    assert empty_loss == 0 and all(x == 0 for x in empty.values())
 
 
 def test_stream_rebuilds_memory_after_updates_and_bootstraps_before_reset():
@@ -297,6 +382,113 @@ def test_ppo_binding_accepts_typed_four_word_keys():
         ppo = make_ppo(Counter(), MLPActorCritic(1, 2, (8,)), PPOConfig(2, 3))
         state = ppo.init(jax.random.key(42))
         assert jax.random.key_data(state.key).shape == (4,)
+
+
+def test_critic_free_update_matches_full_batch_policy_gradient():
+    model = MLPActorCritic(1, 2, hidden_sizes=(), with_value=False)
+    config = PPOConfig(
+        4,
+        3,
+        collection="episodes",
+        critic_free=True,
+        num_epochs=1,
+        gamma=0.5,
+        entropy_coeff=0.1,
+    )
+    distribution = Categorical(temperature=2.0, epsilon=0.25)
+    ppo = make_ppo(
+        Counter(), model, config, distribution=distribution, optimizer=optax.sgd(0.2)
+    )
+    initial = ppo.init(jax.random.key(42))
+    weights = jnp.array([[0.3, -0.3]])
+    bias = jnp.array([0.1, -0.1])
+    initial = initial._replace(params={"encoder": (), "policy": (weights, bias)})
+    collect_key = jax.random.split(initial.key, 3)[1]
+    rows = collect_episodes(
+        Counter(), model, initial.params, collect_key, 4, 3, distribution=distribution
+    )
+    assert rows.value is None and rows.next_value is None
+
+    # One full-batch step has unit ratios, so the gradient equals REINFORCE.
+    returns = np.array(rows.reward)
+    returns[:, 1] += 0.5 * returns[:, 2]
+    returns[:, 0] += 0.5 * returns[:, 1]
+    advantage = (returns - returns.mean()) / max(returns.std(), 1e-4)
+
+    def reference(w, b):
+        policy = jax.nn.softmax((rows.obs @ w + b) / 2)
+        behavior = 0.75 * policy + 0.25 / 2
+        prob = jnp.take_along_axis(behavior, rows.action[..., None], axis=-1)[..., 0]
+        entropy = -(policy * jnp.log(policy)).sum(-1)
+        return -(advantage * jnp.log(prob) + 0.1 * entropy).mean(), entropy.mean()
+
+    (dw, db), entropy = jax.grad(reference, argnums=(0, 1), has_aux=True)(weights, bias)
+    state, metrics = jax.jit(ppo.update)(initial)
+    np.testing.assert_allclose(metrics["entropy"], entropy, atol=1e-6)
+    np.testing.assert_allclose(metrics["approx_kl"], 0, atol=1e-6)
+    new_weights, new_bias = state.params["policy"]
+    np.testing.assert_allclose(new_weights, weights - 0.2 * dw, atol=1e-6)
+    np.testing.assert_allclose(new_bias, bias - 0.2 * db, atol=1e-6)
+
+
+def test_critic_free_gru_run_and_snapshot_activations(tmp_path):
+    context = RunContext(
+        tmp_path, tmp_path / "results", tmp_path / "artifacts", smoke=True
+    )
+    model = GRUActorCritic(1, 2, hidden_size=8, n_layers=2, with_value=False)
+    config = PPOConfig(
+        4, 3, collection="episodes", critic_free=True, num_epochs=2, num_minibatches=2
+    )
+    ppo = make_ppo(Counter(), model, config)
+    result = run_jax(
+        context,
+        init=ppo.init,
+        update=ppo.update,
+        env_steps_per_update=ppo.env_steps_per_update,
+        target_env_steps=24,
+        chunk_size=2,
+        model_snapshot=lambda state: state.params,
+    )
+    assert result.updates == 2 and result.state.rollout is None
+    assert "value" not in result.state.params
+    assert all(
+        jax.tree_util.DictKey("value") not in path
+        for path, _ in jax.tree.leaves_with_path(result.state.opt_state)
+    )
+    lines = RunArtifacts.from_context(context).metrics_path.read_text().splitlines()
+    for line in lines:
+        metrics = json.loads(line)
+        assert metrics["episodes"] == 4 and metrics["gradient_updates"] == 4
+        assert "vf_loss" not in metrics and np.isfinite(metrics["loss"])
+
+    obs = jnp.arange(1, 4, dtype=jnp.float32).reshape(1, 3, 1)
+    ids = jnp.zeros((1, 3), jnp.int32)
+    template = model.init(jax.random.key(0))
+    initial, final = [
+        load_model_snapshot(path, template) for path in result.checkpoints
+    ]
+    assert not np.array_equal(initial["blocks"][0][1]["w"], final["blocks"][0][1]["w"])
+    output = evaluate_sequence(model, final, obs, ids)
+    assert output.value is None and output.features.shape == (1, 3, 8)
+    expected = evaluate_sequence(model, result.state.params, obs, ids)
+    np.testing.assert_array_equal(output.features, expected.features)
+
+
+def test_gru_and_policy_only_binding_contracts():
+    gru = GRUActorCritic(1, 2, 4)
+    policy = TransformerActorCritic(1, 2, d_model=8, n_layers=1, with_value=False)
+    with pytest.raises(ValueError, match="complete episodes"):
+        make_ppo(Counter(), gru, PPOConfig(2, 3))
+    with pytest.raises(ValueError, match="complete episodes"):
+        PPOConfig(2, 3, critic_free=True)
+    actor = PPOConfig(2, 3, collection="episodes", critic_free=True)
+    critic = PPOConfig(2, 3, collection="episodes")
+    with pytest.raises(ValueError, match="critic_free"):
+        make_ppo(Counter(), gru, actor)
+    with pytest.raises(ValueError, match="critic_free"):
+        make_ppo(Counter(), policy, critic)
+    make_ppo(Counter(), gru, critic)
+    make_ppo(Counter(), policy, actor)
 
 
 def test_invalid_composition_fails_at_binding():

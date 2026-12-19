@@ -39,6 +39,51 @@ of both model inputs. See `losses/AGENTS.md` for auxiliary heads.
 Keep collection, updates and objective math on device. Keep runtime and
 domain imports outside these packages. Test with inline environments.
 
+### Full-episode GRU and critic-free updates
+
+`GRUActorCritic` uses unbounded history (`lookback=None`). Collect synchronized
+complete episodes. Each minibatch replays them from zero memory with current
+parameters and differentiates through the entire episode. For ordinary PPO,
+keep the default scalar value head. For Monte Carlo policy gradients, omit the
+head and select the critic-free objective explicitly.
+
+```python
+from learners.jax import GRUActorCritic, PPOConfig, make_ppo
+
+model = GRUActorCritic(obs_dim=8, num_actions=3, hidden_size=64,
+                       n_layers=2, with_value=False)
+config = PPOConfig(num_envs=32, num_steps=env.episode_length,
+                   collection="episodes", critic_free=True,
+                   num_epochs=1, num_minibatches=1)
+ppo = make_ppo(env, model, config)
+```
+
+`MLPActorCritic` and `TransformerActorCritic` also accept `with_value=False`.
+Policy-only models return `ModelOutput.value=None` and omit value parameters.
+Both termination and truncation end Monte Carlo reward-to-go. With
+`normalize_advantages=True`, the full batch of valid returns is standardized
+before shuffling episodes. GAE, bootstrapping and value settings are unused.
+One full-batch step gives the REINFORCE gradient plus the selected entropy
+bonus. Later minibatches use the clipped surrogate. Likelihood ratios include
+the configured exploration mixture. Critic-free entropy is measured on the
+tempered policy before mixing. Pass an explicit Optax optimizer to replace
+the default gradient clipping and Adam chain.
+
+For CPU probes, pass `model_snapshot=lambda state: state.params` to `run_jax`.
+On the CPU backend, recover decision-time embeddings on demand.
+
+```python
+from harness.jax_checkpoints import load_model_snapshot
+from learners.jax import evaluate_sequence
+
+params = load_model_snapshot(path, model.init(jax.random.key(0)))
+features = evaluate_sequence(model, params, obs, episode_ids).features
+```
+
+For the GRU these are post-LayerNorm activations [batch, time, hidden_size].
+Start each history at reset and change episode IDs at boundaries. Online
+`model.step` returns the same features and updated batch-leading memory.
+
 ## Legacy RLlib layout
 
 ```

@@ -1,5 +1,6 @@
 """Batched policy inference and causal sequence evaluation with shared parameters."""
 
+import math
 from dataclasses import dataclass
 from typing import Any, ClassVar, NamedTuple, Protocol
 
@@ -9,7 +10,7 @@ import jax.numpy as jnp
 
 class ModelOutput(NamedTuple):
     logits: jax.Array
-    value: jax.Array
+    value: jax.Array | None  # None for a policy without a critic.
     features: Any = None  # Training-only head inputs. Never stored in the trajectory.
 
 
@@ -19,15 +20,17 @@ class ActorCritic(Protocol):
     Step consumes [B,...] observations and batch-leading memory leaves.
     Optional sequence consumes [B,L,...] observations and int32 [B,L] episode IDs
     (-1 for left padding). Return logits [...,A] and scalar values [...] for
-    every input position. Mask earlier episodes and padding in causal models.
+    every input position (value=None for policy-only models). Mask earlier
+    episodes and padding in causal models.
 
     For streaming, lookback is the number of *raw previous observations*
     sufficient to reconstruct step memory under new parameters. Include the
-    full receptive field across layers. Full-episode models start fresh.
+    full receptive field across layers. Use None for unbounded history,
+    which requires full episodes.
     """
 
     @property
-    def lookback(self) -> int: ...
+    def lookback(self) -> int | None: ...
 
     def init(self, key: jax.Array) -> Any: ...
 
@@ -74,6 +77,35 @@ def evaluate_sequence(model: ActorCritic, params, obs, episode_id):
     return jax.tree.map(lambda x: x.swapaxes(0, 1), outputs)
 
 
+def _linear(key: jax.Array, fan_in: int, fan_out: int) -> dict[str, jax.Array]:
+    bound = 1.0 / math.sqrt(fan_in)
+    w_key, b_key = jax.random.split(key)
+    return {
+        "w": jax.random.uniform(w_key, (fan_in, fan_out), minval=-bound, maxval=bound),
+        "b": jax.random.uniform(b_key, (fan_out,), minval=-bound, maxval=bound),
+    }
+
+
+def _dense(p, x):
+    return x @ p["w"] + p["b"]
+
+
+def _layer_norm_params(width: int) -> dict[str, jax.Array]:
+    return {"scale": jnp.ones(width), "bias": jnp.zeros(width)}
+
+
+def _layer_norm(p, x, eps: float = 1e-5):
+    mean = x.mean(-1, keepdims=True)
+    var = ((x - mean) ** 2).mean(-1, keepdims=True)
+    return (x - mean) * jax.lax.rsqrt(var + eps) * p["scale"] + p["bias"]
+
+
+def heads(params: dict, embedding: jax.Array) -> tuple[jax.Array, jax.Array | None]:
+    logits = _dense(params["policy"], embedding)
+    value = _dense(params["value"], embedding)[..., 0] if "value" in params else None
+    return logits, value
+
+
 @dataclass(frozen=True)
 class MLPActorCritic:
     """Shared tanh encoder with categorical policy and scalar value heads."""
@@ -81,6 +113,7 @@ class MLPActorCritic:
     obs_dim: int
     num_actions: int
     hidden_sizes: tuple[int, ...] = (64, 64)
+    with_value: bool = True
     lookback: ClassVar[int] = 0
 
     def __post_init__(self):
@@ -96,14 +129,16 @@ class MLPActorCritic:
 
         keys = jax.random.split(key, len(self.hidden_sizes) + 2)
         widths = (self.obs_dim, *self.hidden_sizes)
-        return {
+        params = {
             "encoder": tuple(
                 dense(keys[i], widths[i], width, 2**0.5)
                 for i, width in enumerate(self.hidden_sizes)
             ),
             "policy": dense(keys[-2], widths[-1], self.num_actions, 0.01),
-            "value": dense(keys[-1], widths[-1], 1, 1.0),
         }
+        if self.with_value:
+            params["value"] = dense(keys[-1], widths[-1], 1, 1.0)
+        return params
 
     def initial_memory(self, batch_size):
         return ()
@@ -123,5 +158,8 @@ class MLPActorCritic:
         for weights, bias in params["encoder"]:
             x = jnp.tanh(x @ weights + bias)
         policy_w, policy_b = params["policy"]
-        value_w, value_b = params["value"]
-        return ModelOutput(x @ policy_w + policy_b, (x @ value_w + value_b)[..., 0], x)
+        value = None
+        if self.with_value:
+            value_w, value_b = params["value"]
+            value = (x @ value_w + value_b)[..., 0]
+        return ModelOutput(x @ policy_w + policy_b, value, x)
