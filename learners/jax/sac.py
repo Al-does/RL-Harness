@@ -1,7 +1,7 @@
 """Discrete SAC with on-device replay of whole episodes or streaming windows."""
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, NamedTuple
 
@@ -9,7 +9,8 @@ import jax
 import jax.numpy as jnp
 import optax
 
-from losses.jax import Categorical
+from losses.jax import AuxiliaryLoss, Categorical
+from losses.jax.auxiliary import active_terms, init_heads
 from losses.jax.sac import actor_loss, alpha_loss, critic_loss, critic_targets
 
 from .collection import (
@@ -87,12 +88,23 @@ class SACBatch(NamedTuple):
     final_obs: jax.Array | None = None
     bootstrap: jax.Array | None = None
 
+    @property
+    def next_obs(self):
+        """Reconstruct aligned auxiliary targets without storing every successor."""
+        if self.final_obs is None:
+            raise ValueError("SAC auxiliary replay requires final_obs")
+        return jnp.concatenate((self.obs[:, 1:], self.final_obs[:, None]), axis=1)
+
+    @property
+    def valid(self):
+        return jnp.ones_like(self.action, dtype=jnp.bool_)
+
 
 class SACWindow(NamedTuple):
     """A batch of contiguous [B,T] decisions with a separate raw history prefix.
 
     bootstrap selects transitions with a nonzero continuation discount. next_obs
-    holds pre-reset observations [B,T,...] when bootstrapping truncations. Else
+    holds pre-reset observations [B,T,...] for auxiliary heads or time limits. Else
     only the last successor [B,1,...] is needed in addition to the action rows.
     """
 
@@ -103,6 +115,10 @@ class SACWindow(NamedTuple):
     history: History
     next_obs: jax.Array
     bootstrap: jax.Array
+
+    @property
+    def valid(self):
+        return jnp.ones_like(self.action, dtype=jnp.bool_)
 
 
 class EpisodeReplay(NamedTuple):
@@ -134,11 +150,18 @@ class EpisodeReplay(NamedTuple):
         return jax.tree.map(lambda x: x[indices], self.data)
 
 
+class AuxiliaryActorState(NamedTuple):
+    """Training-only heads and joint optimizer slots for an augmented actor."""
+
+    aux_params: dict[str, Any]
+    opt_state: optax.OptState
+
+
 class SACState(NamedTuple):
     params: Any  # actor, suitable for an inference snapshot
     critics: tuple[Any, Any]
     targets: tuple[Any, Any]
-    actor_opt: optax.OptState
+    actor_opt: optax.OptState | AuxiliaryActorState
     critic_opt: optax.OptState
     log_alpha: jax.Array | None
     alpha_opt: optax.OptState | None
@@ -169,11 +192,15 @@ def _apply(optimizer, params, opt_state, grads):
     return optax.apply_updates(params, updates), opt_state
 
 
-def _outputs(model, params, sequence):
+def _evaluate(model, params, sequence):
     output = evaluate_sequence(model, params, sequence.obs, sequence.episode_id)
     if output.logits.shape[:-1] != sequence.episode_id.shape:
         raise ValueError("Expected sequence output [batch, time, actions]")
-    return output.logits.astype(jnp.float32)
+    return output
+
+
+def _outputs(model, params, sequence):
+    return _evaluate(model, params, sequence).logits.astype(jnp.float32)
 
 
 def _append(prefix: History, rows: History) -> History:
@@ -219,6 +246,7 @@ def make_sac(
     config: SACConfig,
     *,
     collection: Literal["episodes", "streaming"] = "episodes",
+    auxiliary: Sequence[AuxiliaryLoss] = (),
     distribution: Categorical = Categorical(),
     actor_optimizer: optax.GradientTransformation | None = None,
     critic_optimizer: optax.GradientTransformation | None = None,
@@ -236,7 +264,11 @@ def make_sac(
     The critic optimizer receives a tuple of two parameter trees. Optimizers
     default to Adam(3e-4). Optional pack_replay/unpack_replay functions encode
     and reconstruct SACBatch or SACWindow on device, preserving the leading axis.
+    Active auxiliary heads train with the actor on replayed decision features.
+    Their target callbacks receive the sampled batch including pre-reset next_obs.
+    With active terms the actor optimizer receives (actor_params, aux_params).
     """
+    terms = active_terms(auxiliary)
     if collection not in ("episodes", "streaming"):
         raise ValueError("collection must be 'streaming' or 'episodes'")
     streaming = collection == "streaming"
@@ -272,7 +304,9 @@ def make_sac(
             rows.reward.astype(jnp.float32),
             rows.episode_id,
             rollout.history,
-            rows.next_obs if config.bootstrap_truncations else rows.next_obs[:, -1:],
+            rows.next_obs
+            if config.bootstrap_truncations or terms
+            else rows.next_obs[:, -1:],
             ~rows.terminated if config.bootstrap_truncations else ~done,
         )
         count = done.sum()
@@ -296,10 +330,11 @@ def make_sac(
             bootstrap_truncations=False,  # SAC bootstraps from target Qs at replay time.
         )
         batch = SACBatch(rows.obs, rows.action, rows.reward.astype(jnp.float32))
+        if config.bootstrap_truncations or terms:
+            batch = batch._replace(final_obs=rows.next_obs[:, -1])
         if config.bootstrap_truncations:
             batch = batch._replace(
-                final_obs=rows.next_obs[:, -1],
-                bootstrap=rows.truncated[:, -1] & ~rows.terminated[:, -1],
+                bootstrap=rows.truncated[:, -1] & ~rows.terminated[:, -1]
             )
         returns = batch.reward.sum(axis=1)
         return batch, rollout, {
@@ -336,11 +371,16 @@ def make_sac(
             )
         spec, _, _ = jax.eval_shape(collect, params, key, rollout)
         replay = EpisodeReplay(jax.tree.map(allocate, spec), jnp.int32(0), jnp.int32(0))
+        if terms:
+            heads = init_heads(terms, jax.random.fold_in(key, 5))
+            actor_opt = AuxiliaryActorState(heads, actor_optimizer.init((params, heads)))
+        else:
+            actor_opt = actor_optimizer.init(params)
         learner = SACState(
             params,
             critics,
             jax.tree.map(jnp.copy, critics),
-            actor_optimizer.init(params),
+            actor_opt,
             critic_optimizer.init(critics),
             log_alpha,
             alpha_opt,
@@ -356,9 +396,21 @@ def make_sac(
         predictions = tuple(action_logits(critic, p, decisions) for p in critics)
         return critic_loss(*predictions, actions, targets, q_scale=config.q_scale)
 
-    def objective(params, decisions, qs, alpha):
-        logits = action_logits(actor, params, decisions)
-        return actor_loss(distribution.log_probs(logits), *qs, alpha)
+    def objective(trainable, decisions, batch, qs, alpha):
+        if not terms:
+            logits = action_logits(actor, trainable, decisions)
+            return actor_loss(distribution.log_probs(logits), *qs, alpha)
+        params, heads = trainable
+        output = _evaluate(actor, params, decisions)
+        # Prefix rows supply context, never labels or policy gradients of their own.
+        output = jax.tree.map(lambda x: x[:, -config.num_steps :], output)
+        log_probs = distribution.log_probs(output.logits.astype(jnp.float32))
+        total, metrics = actor_loss(log_probs, *qs, alpha)
+        for term in terms:
+            contribution, stats = term.evaluate(heads[term.name], output, batch)
+            total = total + contribution
+            metrics.update(stats)
+        return total, metrics
 
     def gradient_step(state, key):
         batch = state.replay.sample(key, config.batch_size)
@@ -372,7 +424,12 @@ def make_sac(
         # only for time-limit bootstraps. Never shift the input history itself.
         if streaming:
             decisions = _append(batch.history, History(batch.obs, batch.episode_id))
-            sequence, indices = _successors(batch, decisions)
+            if terms and batch.next_obs.shape != batch.obs.shape:
+                raise ValueError("SAC auxiliary replay requires every pre-reset next_obs")
+            target_batch = batch
+            if terms and not config.bootstrap_truncations:
+                target_batch = batch._replace(next_obs=batch.next_obs[:, -1:])
+            sequence, indices = _successors(target_batch, decisions)
         else:
             decisions = History(batch.obs, jnp.zeros_like(batch.action, jnp.int32))
             sequence, indices = decisions, None
@@ -399,12 +456,17 @@ def make_sac(
         )
 
         qs = tuple(action_logits(critic, p, decisions) / config.q_scale for p in critics)
+        trainable, actor_opt = state.params, state.actor_opt
+        if terms:
+            trainable = (state.params, actor_opt.aux_params)
+            actor_opt = actor_opt.opt_state
         (_, metrics), grads = jax.value_and_grad(objective, has_aux=True)(
-            state.params, decisions, qs, alpha
+            trainable, decisions, batch, qs, alpha
         )
-        params, actor_opt = _apply(
-            actor_optimizer, state.params, state.actor_opt, grads
-        )
+        params, actor_opt = _apply(actor_optimizer, trainable, actor_opt, grads)
+        if terms:
+            params, heads = params
+            actor_opt = AuxiliaryActorState(heads, actor_opt)
         metrics.update(critic_loss=loss, alpha=alpha)
         if learn_alpha:
             loss, grad = jax.value_and_grad(alpha_loss)(

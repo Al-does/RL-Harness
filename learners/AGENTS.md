@@ -121,7 +121,12 @@ Streaming always bootstraps live window cuts and stops on true termination.
 Set `bootstrap_truncations=True` for time limits. This stores pre-reset
 `next_obs` for each transition and, for models with memory, evaluates a
 target sequence of up to twice the window length plus history. With the
-default finite-horizon treatment, only the last successor needs storage.
+default finite-horizon treatment, only the last successor needs storage
+unless an active auxiliary objective needs per-decision targets.
+
+Pass `auxiliary=(head,)` to train actor-side objectives on replayed decisions.
+The actor and heads share one optimizer. The critics and temperature use
+their own SAC losses. See `losses/AGENTS.md` for replay target fields.
 
 ## Legacy RLlib layout
 

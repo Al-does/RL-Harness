@@ -15,7 +15,7 @@ from harness.artifacts import RunArtifacts
 from harness.jax_runner import run_jax
 from learners.jax import GRUActorCritic, MLPActorCritic, ModelOutput
 from learners.jax.sac import EpisodeReplay, SACConfig, make_sac
-from losses.jax import Categorical
+from losses.jax import AuxiliaryLoss, Categorical, linear_classifier
 from losses.jax.sac import actor_loss, alpha_loss, critic_loss, critic_targets
 
 
@@ -235,9 +235,44 @@ def test_episode_replay_samples_only_written_rows_and_wraps_in_lockstep():
     np.testing.assert_array_equal(replay.data[0], -replay.data[1])
 
 
+@pytest.mark.parametrize("collection,steps", [("episodes", 2), ("streaming", 4)])
+def test_auxiliary_actor_uses_pre_reset_targets_and_excludes_prefix(collection, steps):
+    head = AuxiliaryLoss(
+        name="predict",
+        weight=0.2,
+        init=lambda key: jnp.float32(0.5),
+        predict=lambda scale, output: scale * output.logits[..., 0],
+        target=lambda rows: (rows.next_obs[..., 0], rows.obs[..., 0] == 2),
+        loss=lambda prediction, target: (prediction - target) ** 2,
+    )
+    config = SACConfig(1, steps, 1, 1, 1)
+
+    def train(auxiliary):
+        learner = make_sac(
+            Counter(), Cumulative(), Cumulative(), config,
+            collection=collection, auxiliary=auxiliary, actor_optimizer=optax.sgd(0.1),
+        )
+        state, metrics = jax.jit(learner.update)(learner.init(jax.random.key(42)))
+        return (state.learner if collection == "streaming" else state), metrics
+
+    baseline, stats = train((replace(head, weight=0),))
+    assert "predict/loss" not in stats
+    assert baseline.params == 1
+    state, stats = train((head,))
+    # Each selected row predicts 0.5 * (1 + 2) against 3 before reset.
+    # Equal action values give zero policy gradient. Only the head pushes the actor.
+    assert stats["predict/count"] == steps // 2
+    np.testing.assert_allclose(stats["predict/loss"], 2.25)
+    np.testing.assert_allclose(state.params, 1.09)
+    np.testing.assert_allclose(state.actor_opt.aux_params["predict"], 0.68)
+    np.testing.assert_array_equal(state.critics, baseline.critics)
+    np.testing.assert_array_equal(state.targets, baseline.targets)
+
+
+@pytest.mark.parametrize("with_auxiliary", [False, True])
 @pytest.mark.parametrize("collection", ["episodes", "streaming"])
 def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(
-    tmp_path, collection
+    tmp_path, collection, with_auxiliary
 ):
     streaming = collection == "streaming"
     model = MLPActorCritic(1, 2, hidden_sizes=(4,), with_value=False)
@@ -251,11 +286,16 @@ def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(
         target_entropy=0.3,
         bootstrap_truncations=streaming,
     )
+    head = linear_classifier(
+        "predict", 0.1, 4, 2,
+        lambda rows: ((rows.next_obs[..., 0] == 3).astype(jnp.int32), rows.valid),
+    )
     sac = make_sac(
         VariableCounter() if streaming else Counter(),
         model,
         Cumulative() if streaming else model,
         config,
+        auxiliary=(head,) if with_auxiliary else (),
         collection=collection,
         distribution=Categorical(temperature=1.5),
         pack_replay=lambda b: b._replace(obs=b.obs.astype(jnp.uint8)),

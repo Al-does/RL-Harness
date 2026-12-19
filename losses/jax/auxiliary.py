@@ -3,6 +3,7 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from zlib import crc32
 
 import jax
 import jax.numpy as jnp
@@ -52,6 +53,21 @@ class AuxiliaryLoss:
             f"{self.name}/loss": mean,
             f"{self.name}/count": valid.sum(),
         }
+
+
+def active_terms(auxiliary):
+    terms = tuple(term for term in auxiliary if term.weight)
+    if len({term.name for term in terms}) != len(terms):
+        raise ValueError("Active auxiliary namespaces must be unique")
+    return terms
+
+
+def init_heads(terms, key):
+    """Keep each head's initialization independent of the other active terms."""
+    return {
+        term.name: term.init(jax.random.fold_in(key, crc32(term.name.encode())))
+        for term in terms
+    }
 
 
 def linear_classifier(name, weight, feature_dim, num_classes, target):
