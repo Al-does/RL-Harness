@@ -482,6 +482,31 @@ def _manifest_represents_path(
     return False
 
 
+def _jax_updates(manifest: dict[str, Any], files: list[object]) -> int:
+    """Map completed JAX updates to the provider's training_iteration field."""
+    runner = manifest["jax_runner"]
+    if not isinstance(runner, dict):
+        raise RuntimeError("Invalid JAX runner metadata")
+    batch = runner.get("env_steps_per_update")
+    target = runner.get("target_env_steps")
+    steps = manifest.get("env_steps")
+    updates = manifest.get("updates")
+    if not all(type(n) is int and n > 0 for n in (batch, target, steps, updates)):
+        raise RuntimeError("Missing positive JAX training counters")
+    if steps != updates * batch or not steps - batch < target <= steps:
+        raise RuntimeError("JAX progress does not match the training budget")
+    checkpoint = f"checkpoints/step_{steps:012d}"
+    uploaded = {
+        row.get("relative_path")
+        for row in files
+        if isinstance(row, dict) and row.get("kind", "artifact") == "artifact"
+    }
+    for path in ("metrics.jsonl", f"{checkpoint}/state.bin", f"{checkpoint}/metadata.json"):
+        if path not in uploaded:
+            raise RuntimeError(f"Missing uploaded JAX training evidence: {path}")
+    return updates
+
+
 def _training_progress_paths(
     results_dir: Path,
     run_manifest: dict[str, Any],
@@ -550,10 +575,13 @@ def validate_run_outputs(
     if not checkpoint_keys:
         raise RuntimeError("no checkpoint-like uploaded artifact was recorded")
     training_iterations: list[float] = []
-    for progress_path in _training_progress_paths(results_dir, run_manifest):
-        training_iterations.extend(_training_iterations(progress_path))
-        if training_iterations:
-            break
+    if "jax_runner" in run_manifest:
+        training_iterations.append(_jax_updates(run_manifest, files))
+    else:
+        for progress_path in _training_progress_paths(results_dir, run_manifest):
+            training_iterations.extend(_training_iterations(progress_path))
+            if training_iterations:
+                break
     unrepresented_tune_evidence = False
     if not training_iterations:
         artifacts_dir = _runtime_artifacts_directory(experiment_dir, run_manifest)

@@ -1375,6 +1375,40 @@ def test_handler_validates_actual_local_manifests_and_training_evidence(tmp_path
         validate_run_outputs(tmp_path, argv, RUN_NAME)
 
 
+def test_handler_requires_completed_jax_budget_and_uploaded_final_state(tmp_path):
+    results = _write_handler_evidence(tmp_path)
+    (results / "training_curves.jsonl").unlink()
+    argv = ["rl-harness", "experiments.test.experiment", "--upload-artifacts",
+            "--run-id", RUN_NAME]
+    path = results / "run_manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest.update(
+        jax_runner={"env_steps_per_update": 16, "target_env_steps": 31},
+        updates=2,
+        env_steps=32,
+    )
+    path.write_text(json.dumps(manifest))
+    remote_path = results / "remote_artifacts.json"
+    remote = json.loads(remote_path.read_text())
+    checkpoint = "checkpoints/step_000000000032"
+    for name in ("metrics.jsonl", f"{checkpoint}/metadata.json", f"{checkpoint}/state.bin"):
+        remote["files"].append({
+            "relative_path": name, "key": f"{remote['prefix']}/{name}",
+            "sha256": "f" * 64, "size_bytes": 12,
+        })
+    remote_path.write_text(json.dumps(remote))
+    assert validate_run_outputs(tmp_path, argv, RUN_NAME)["training_iteration"] == 2
+    for updates in (0, True, 1, 3):
+        path.write_text(json.dumps(dict(manifest, updates=updates)))
+        with pytest.raises(RuntimeError, match="JAX"):
+            validate_run_outputs(tmp_path, argv, RUN_NAME)
+    path.write_text(json.dumps(manifest))
+    remote["files"].pop()
+    remote_path.write_text(json.dumps(remote))
+    with pytest.raises(RuntimeError, match="state.bin"):
+        validate_run_outputs(tmp_path, argv, RUN_NAME)
+
+
 def test_handler_accepts_uploaded_tune_only_training_evidence(tmp_path):
     results = _write_handler_evidence(tmp_path)
     (results / "training_curves.jsonl").unlink()
