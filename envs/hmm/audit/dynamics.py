@@ -51,11 +51,14 @@ def _spectral_properties(
             if initial_distribution is None
             else np.asarray(initial_distribution, dtype=np.float64)
         )
-        p_pow = transition_matrix.astype(np.float64, copy=True)
+        p_pow = np.maximum(transition_matrix.astype(np.float64, copy=True), 0.0)
+        p_pow /= p_pow.sum(axis=1, keepdims=True)
         cesaro = np.eye(n_states, dtype=np.float64)
         for _ in range(30):
             cesaro = 0.5 * (cesaro + cesaro @ p_pow)
+            cesaro /= cesaro.sum(axis=1, keepdims=True)
             p_pow = p_pow @ p_pow
+            p_pow /= p_pow.sum(axis=1, keepdims=True)
         pi = (start @ p_pow) @ cesaro
         pi = np.maximum(pi, 0.0)
         pi = pi / pi.sum()
