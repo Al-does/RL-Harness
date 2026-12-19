@@ -155,9 +155,10 @@ GPU. It checks Torch CUDA only if installed. See `/root/uv_sync.log` and
 `UV_SYNC_GROUPS` in `devops/vast/config.py`. Check that the selected
 experiment ref defines the requested groups.
 
-For historical recipes on a ref with a separate `legacy` group, include
-`uv sync --locked --group jax-cuda --group legacy &&` before the bare
-remote command and select `--runtime legacy`. Required-durability CLI
+For historical recipes on a ref with a separate `legacy` group, use the
+experiment repo's legacy launcher to include both `jax-cuda` and `legacy`
+in `VastConfig.UV_SYNC_GROUPS` before readiness checks. Select
+`--runtime legacy` in the bare remote command. Required-durability CLI
 smokes still need `--publish-smoke`. Use the recorded pair of revisions
 and their original installation instructions for reproduction.
 
