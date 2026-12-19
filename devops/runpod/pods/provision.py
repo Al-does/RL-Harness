@@ -263,12 +263,6 @@ def build_env(
         "RUNPOD_ESTIMATED_PRICE_PER_HOUR": f"{estimated_price:.6f}",
         "RUNPOD_IMAGE_DIGEST": image_digest,
         "RUNPOD_GPU_TYPE_IDS": gpu_type_id or cfg.GPU_TYPE_IDS[0],
-        "RUNPOD_RAY_VERSION": cfg.RAY_VERSION,
-        "RUNPOD_TORCH_VERSION": cfg.TORCH_VERSION,
-        "RUNPOD_GYMNASIUM_VERSION": cfg.GYMNASIUM_VERSION,
-        "RUNPOD_BOTO3_VERSION": cfg.BOTO3_VERSION,
-        "RUNPOD_MLFLOW_VERSION": cfg.MLFLOW_VERSION,
-        "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
         "GH_TOKEN": github_token,
     }
     if push_results:
@@ -466,6 +460,10 @@ def cmd_up(args, cfg: RunPodConfig) -> int:
     if not cfg.EXPERIMENT_REPO_URL:
         log("Experiment clone URL is required; configure EXPERIMENT_REPO_URL")
         return 2
+    pod_image = args.image or cfg.IMAGE
+    if not pod_image:
+        log("--image is required until the JAX Pod image is published")
+        return 2
     experiment_ref = resolve_ref(args, cfg, log)
     library_ref = resolve_library_ref(args, cfg)
     # Fail closed on nonexistent exact SHAs before any Pod spend.
@@ -509,7 +507,7 @@ def cmd_up(args, cfg: RunPodConfig) -> int:
             log(str(error))
             return 2
     try:
-        image, image_digest = resolve_image_digest(args.image or cfg.IMAGE)
+        image, image_digest = resolve_image_digest(pod_image)
     except ImageResolutionError as error:
         log(str(error))
         return 2

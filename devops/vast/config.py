@@ -22,7 +22,7 @@ class VastConfig:
     NUM_GPUS: int = 1
     DISK_GB: float = 30.0
     # Known-good Ubuntu/CUDA development base validated by a live RTX 4090
-    # bootstrap. `uv sync` still installs the repository's locked torch build;
+    # bootstrap. `uv sync` still installs the experiment's JAX CUDA group;
     # the image supplies stable system CUDA/GPU plumbing and build tools.
     IMAGE: str = "pytorch/pytorch:2.5.1-cuda12.4-cudnn9-devel"
 
@@ -36,13 +36,9 @@ class VastConfig:
     MIN_RELIABILITY: float = 0.98        # reliability2 >= this
     MIN_DAYS: float = 2.0                # offer max rental duration >= this
     DISK_HEADROOM_GB: float = 5.0        # require disk_space >= DISK_GB + this
-    # Host driver must support this CUDA version: the pinned torch==2.12.1
-    # PyPI wheels are CUDA 13.0 builds and refuse to run on older drivers
-    # (hit in practice: driver 570 / CUDA 12.8 box -> torch.cuda unusable).
+    # JAX CUDA 13 wheels require a compatible host driver.
     MIN_CUDA: float = 13.0
-    # Sampling is CPU-bound (parallel env runners); a box with a tiny docker
-    # CPU quota starves rollouts no matter the GPU (hit in practice: a
-    # 5.76-core box was ~3x slower than a 15.4-core one).
+    # Keep the host CPU quota floor for compilation and data processing.
     MIN_CPU_CORES: float = 12.0
 
     # --- ranking --------------------------------------------------------

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from importlib.util import find_spec
 import json
 import shlex
 import subprocess
@@ -10,10 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from analysis.portable_checkpoint import (
-    load_portable_module,
-    write_portable_checkpoint,
-)
 from devops.runpod.execution.durability import (
     upload_compact_results_bundle,
     write_canonical_durability_manifest,
@@ -33,7 +28,6 @@ from devops.runpod.execution.preflight import (
 from devops.runpod.execution.progress import classify_provider_status
 from devops.runpod.execution.publication import publish_compact_results
 from devops.serverless.provision import cmd_up, terminal_output_proves_success
-from harness.resources import resource_contract_from_profile
 from tests.test_runpod_serverless import (
     RUN_NAME,
     SHA_A,
@@ -62,22 +56,12 @@ class _FakeResponse:
         return False
 
 
-def test_resource_contract_rejects_fractional_overcapacity():
-    contract = resource_contract_from_profile("cuda4090_gpuinfer", smoke=False)
-    assert contract.total_gpus == pytest.approx(1.8)
-    with pytest.raises(PreflightError, match="1.8"):
+def test_resource_contract_rejects_missing_gpu():
+    with pytest.raises(PreflightError, match="GPU"):
         build_resource_contract_for_run(
-            [
-                "rl-harness",
-                "experiments.test.experiment",
-                "--hardware",
-                "cuda4090_gpuinfer",
-                "--upload-artifacts",
-                "--run-id",
-                "x",
-            ],
-            default_profile="cuda4090_gpuinfer",
-            available_gpus=1.0,
+            ["rl-harness", "experiments.test.experiment"],
+            default_profile="cuda4090",
+            available_gpus=0,
         )
 
 
@@ -91,7 +75,7 @@ def test_smoke_and_single_gpu_profile_fit_one_gpu_endpoint():
             "--run-id",
             "x",
         ],
-        default_profile="cuda4090_gpuinfer",
+        default_profile="cuda4090",
         available_gpus=1.0,
     )
     assert smoke.total_gpus == 1.0
@@ -105,7 +89,7 @@ def test_smoke_and_single_gpu_profile_fit_one_gpu_endpoint():
             "--run-id",
             "x",
         ],
-        default_profile="cuda4090_gpuinfer",
+        default_profile="cuda4090",
         available_gpus=1.0,
     )
     assert single.total_gpus == 1.0
@@ -153,23 +137,12 @@ def test_nonexistent_sha_fails_preflight_without_endpoint(tmp_path, monkeypatch,
     assert not cfg.STATE_PATH.exists()
 
 
-def test_one_point_eight_gpu_trial_rejected_before_provision(
-    tmp_path, monkeypatch, capsys
-):
-    cfg = _cfg(tmp_path)
+def test_fallback_requires_jax_pod_image_before_provision(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("RUNPOD_API_KEY", "api-secret")
     monkeypatch.setenv("GH_TOKEN", "github-secret")
-    monkeypatch.setattr(
-        "devops.serverless.provision.ServerlessClient",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("no client")),
-    )
-    args = _up_args("--dry-run")
-    args.run = (
-        "rl-harness experiments.test.experiment --hardware cuda4090_gpuinfer "
-        f"--upload-artifacts --run-id {RUN_NAME}"
-    )
-    assert cmd_up(args, cfg) == 2
-    assert "1.8" in capsys.readouterr().out
+    args = _up_args("--dry-run", "--fallback", "pods")
+    assert cmd_up(args, _cfg(tmp_path)) == 2
+    assert "--pod-image" in capsys.readouterr().out
 
 
 def test_workload_success_independent_of_publication_failure():
@@ -317,47 +290,6 @@ def test_compact_results_are_hash_verified_in_canonical_manifest(tmp_path):
         assert row["kind"] == "compact_result"
 
 
-if find_spec("torch") is not None:
-    import torch
-
-    class _TinyPortableModule(torch.nn.Module):
-        def __init__(self, config=None):
-            super().__init__()
-            self.config = config or {"hidden": 4}
-            self.linear = torch.nn.Linear(3, 4)
-
-        def get_state(self):
-            return self.state_dict()
-
-        def set_state(self, state):
-            self.load_state_dict(state)
-
-
-def test_portable_checkpoint_loads_without_ray(tmp_path):
-    pytest.importorskip("torch")
-    module = _TinyPortableModule({"hidden": 4})
-    with torch.no_grad():
-        module.linear.weight.fill_(0.25)
-    destination = tmp_path / "portable"
-    write_portable_checkpoint(
-        destination,
-        module=module,
-        environment_specification={"env": "TinyEnv", "env_config": {"n": 1}},
-        checkpoint_step=7,
-        experiment_sha="a" * 40,
-        harness_sha="b" * 40,
-        analysis_protocol={"probe": "linear"},
-    )
-
-    import sys
-
-    # Ensure Ray is not required/started for restore.
-    sys.modules.pop("ray", None)
-    with load_portable_module(destination) as restored:
-        assert "ray" not in sys.modules or not __import__("ray").is_initialized()
-        assert torch.allclose(restored.linear.weight, module.linear.weight)
-
-
 @pytest.mark.parametrize("runtime", ["", "--runtime jax", "--runtime=jax", "--runt jax"])
 def test_serverless_cold_start_timeout_falls_back_to_pods(
     tmp_path, monkeypatch, capsys, runtime
@@ -417,7 +349,7 @@ def test_serverless_cold_start_timeout_falls_back_to_pods(
     def fake_pod_launch(pod_args, pod_cfg):
         assert "delete" in calls
         calls.append("pods")
-        assert (pod_args.image or pod_cfg.IMAGE) == pods.CONFIG.IMAGE
+        assert pod_args.image == args.pod_image
         assert pod_cfg.EXPERIMENT_REPO_URL == cfg.EXPERIMENT_REPO_URL
         assert pod_cfg.LIBRARY_REPO_URL == cfg.LIBRARY_REPO_URL
         assert (pod_args.commit, pod_args.library_commit) == (SHA_A, SHA_B)
@@ -428,13 +360,6 @@ def test_serverless_cold_start_timeout_falls_back_to_pods(
         command = shlex.split(pod_args.run)
         assert command[:5] == ["env", "-u", "GH_TOKEN", "-u", "RUNPOD_API_KEY"]
         command = command[5:]
-        if runtime:
-            assert command[:6] == [
-                "/root/.local/bin/uv", "run", "--locked", "--no-default-groups",
-                "--group", "jax-cuda",
-            ]
-            assert "boto3==" + pod_cfg.BOTO3_VERSION in command
-            command = command[command.index("rl-harness"):]
         assert command == shlex.split(args.run)
         return 0
 
@@ -443,6 +368,8 @@ def test_serverless_cold_start_timeout_falls_back_to_pods(
         "--yes",
         "--fallback",
         "pods",
+        "--pod-image",
+        "ghcr.io/example/pod@sha256:" + "d" * 64,
         "--disk",
         "80",
         "--queue-timeout",

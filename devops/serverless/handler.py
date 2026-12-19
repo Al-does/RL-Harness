@@ -6,9 +6,7 @@ import base64
 import importlib
 import importlib.util
 import json
-import math
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -19,8 +17,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 _FLASH_DELIVERY = bool(os.environ.get("FLASH_APP"))
-_JAX_IMAGE = os.environ.get("RLH_SERVERLESS_RUNTIME") == "jax"
-_JAX_ENV = Path("/opt/jax")
 _STAGED_ARTIFACT_DIR = Path(__file__).resolve().parent
 WORK_ROOT = Path(
     "/tmp/rl-harness-flash-job" if _FLASH_DELIVERY else "/workspace/serverless-job"
@@ -28,10 +24,11 @@ WORK_ROOT = Path(
 LIBRARY_DIR = WORK_ROOT / "rl-harness"
 EXPERIMENT_DIR = WORK_ROOT / "experiments"
 MLFLOW_DIR = WORK_ROOT / "mlruns"
-PYTHON = Path(sys.executable) if _FLASH_DELIVERY else Path("/opt/venv/bin/python")
+_JAX_ENV = WORK_ROOT / ".venv" if _FLASH_DELIVERY else Path("/opt/jax")
 _SHA = re.compile(r"^[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?$")
 _DIGEST = re.compile(r"^sha256:[0-9a-fA-F]{64}$")
 _REQUIRED = {
+    "runtime": str,
     "run_argv": list,
     "run_name": str,
     "experiment_repo_url": str,
@@ -42,7 +39,6 @@ _REQUIRED = {
     "push_results": bool,
     "results_branch": str,
 }
-_LEGACY_VERSIONS = {"ray_version": str, "torch_version": str, "gymnasium_version": str}
 _OPTIONAL = {
     "delivery": str,
     "launcher_job_id": str,
@@ -127,34 +123,31 @@ def _validate_repo_url(value: str, name: str) -> None:
         raise ValueError(f"{name} must be a credential-free GitHub HTTPS .git URL")
 
 
-def requested_runtime(argv: list[str]) -> str:
-    """Keep unqualified image jobs on the original legacy worker contract."""
-    values = []
+def validate_runtime_flag(argv: list[str]) -> None:
+    """Match the CLI's runtime flag and its unambiguous abbreviations."""
+    seen = False
     for index, part in enumerate(argv):
         option, equals, value = part.partition("=")
-        # The CLI also accepts unambiguous prefixes, starting at --runt.
         if option.startswith("--runt") and "--runtime".startswith(option):
             if not equals:
                 value = argv[index + 1] if index + 1 < len(argv) else ""
-            values.append(value)
-    if len(values) > 1 or (values and values[0] not in {"jax", "legacy"}):
-        raise ValueError("specify --runtime jax or --runtime legacy at most once")
-    return values[0] if values else "legacy"
+            if seen or value != "jax":
+                raise ValueError("specify --runtime jax at most once")
+            seen = True
 
 
 def validate_input(job: object) -> dict[str, Any]:
     if not isinstance(job, dict) or not isinstance(job.get("input"), dict):
         raise ValueError("job must contain an input object")
     value = job["input"]
-    if _JAX_IMAGE != (value.get("runtime") == "jax"):
-        raise ValueError("job runtime does not match the Serverless worker image")
-    required = _REQUIRED | ({"runtime": str} if _JAX_IMAGE else _LEGACY_VERSIONS)
-    allowed = set(required) | set(_OPTIONAL)
-    if not set(required).issubset(value) or not set(value).issubset(allowed):
-        missing = sorted(set(required) - set(value))
+    if value.get("runtime") != "jax":
+        raise ValueError("job runtime must be jax")
+    allowed = set(_REQUIRED) | set(_OPTIONAL)
+    if not set(_REQUIRED).issubset(value) or not set(value).issubset(allowed):
+        missing = sorted(set(_REQUIRED) - set(value))
         extra = sorted(set(value) - allowed)
         raise ValueError(f"invalid input fields; missing={missing}, extra={extra}")
-    for key, expected in required.items():
+    for key, expected in _REQUIRED.items():
         if type(value[key]) is not expected:
             raise ValueError(f"{key} has the wrong type")
         if _SECRET_NAME.search(key):
@@ -165,8 +158,8 @@ def validate_input(job: object) -> dict[str, Any]:
     delivery = value.get("delivery", "runpod-image")
     if delivery not in {"runpod-image", "runpod-flash-artifact"}:
         raise ValueError("delivery is unsupported")
-    if _JAX_IMAGE and delivery != "runpod-image":
-        raise ValueError("JAX requires image delivery")
+    if _FLASH_DELIVERY != (delivery == "runpod-flash-artifact"):
+        raise ValueError("job delivery does not match the worker")
     if "launcher_job_id" in value and not value["launcher_job_id"].strip():
         raise ValueError("launcher_job_id must not be empty")
     for key in ("experiment_ref", "library_ref"):
@@ -186,8 +179,7 @@ def validate_input(job: object) -> dict[str, Any]:
         raise ValueError(
             "run_argv must invoke an experiments.*.experiment module"
         )
-    if delivery == "runpod-image" and requested_runtime(argv) != value.get("runtime", "legacy"):
-        raise ValueError("run_argv runtime does not match the worker contract")
+    validate_runtime_flag(argv)
     if argv.count("--upload-artifacts") != 1 or "--no-upload-artifacts" in argv:
         raise ValueError("run_argv must include --upload-artifacts exactly once")
     run_ids: list[str] = []
@@ -244,23 +236,13 @@ def experiment_env(mlflow_run_id: str) -> dict[str, str]:
         "GIT_CONFIG_VALUE_0",
     ):
         env.pop(key, None)
-    python_bin = str(_JAX_ENV / "bin" if _JAX_IMAGE else PYTHON.parent)
-    if _JAX_IMAGE:
-        env["JAX_PLATFORMS"] = "cuda"
+    python_bin = _JAX_ENV / "bin"
+    env["JAX_PLATFORMS"] = "cuda"
     env.update(
         {
             "PATH": f"{python_bin}:{env.get('PATH', '')}",
-            "VIRTUAL_ENV": str(_JAX_ENV if _JAX_IMAGE else Path(sys.prefix)),
-            "PYTHONPATH": os.pathsep.join(
-                part
-                for part in (
-                    str(EXPERIMENT_DIR),
-                    str(LIBRARY_DIR),
-                    str(_STAGED_ARTIFACT_DIR) if _FLASH_DELIVERY else "",
-                    env.get("PYTHONPATH", ""),
-                )
-                if part
-            ),
+            "VIRTUAL_ENV": str(_JAX_ENV),
+            "PYTHONPATH": os.pathsep.join((str(EXPERIMENT_DIR), str(LIBRARY_DIR))),
             "MLFLOW_ALLOW_FILE_STORE": "true",
             "MLFLOW_TRACKING_URI": MLFLOW_DIR.as_uri(),
             "MLFLOW_RUN_ID": mlflow_run_id,
@@ -295,59 +277,19 @@ def checkout(url: str, ref: str, target: Path) -> str:
 
 
 def install_sources() -> None:
-    if _JAX_IMAGE:
-        # The SDK stays in /opt/venv. The image supplies locked wheels and
-        # setuptools, so a mismatched lock fails before training, even offline.
-        run(
-            [
-                "uv", "sync", "--locked", "--offline", "--no-build-isolation",
-                "--no-default-groups", "--group", "jax-cuda",
-            ],
-            cwd=EXPERIMENT_DIR,
-            env={
-                "PATH": os.environ["PATH"],
-                "PYTHONPATH": "/opt/build-deps",
-                "UV_PROJECT_ENVIRONMENT": str(_JAX_ENV),
-            },
-        )
-        return
+    env = {"PATH": os.environ["PATH"], "UV_PROJECT_ENVIRONMENT": str(_JAX_ENV)}
     if _FLASH_DELIVERY:
-        # Flash supplies Python and the heavy Torch runtime. Use a non-editable
-        # install so namespace packages such as devops are copied into
-        # site-packages; editable installs have omitted them on Flash workers.
-        # The experiment package remains importable via cwd/PYTHONPATH.
-        run(
-            [
-                str(PYTHON),
-                "-m",
-                "pip",
-                "install",
-                "--no-deps",
-                str(LIBRARY_DIR),
-            ]
-        )
-        run(
-            [
-                str(PYTHON),
-                "-c",
-                "import devops.runpod.execution.durability, "
-                "devops.runpod.execution.publication",
-            ]
-        )
-        return
+        # Keep the managed SDK and its dependencies out of the training env.
+        command = [sys.executable, "-m", "uv", "sync", "--locked", "--python", "3.13"]
+        env["HOME"] = str(Path.home())
+    else:
+        # The image supplies locked wheels and the editable build backend.
+        command = ["uv", "sync", "--locked", "--offline", "--no-build-isolation"]
+        env["PYTHONPATH"] = "/opt/build-deps"
     run(
-        [
-            str(Path("/root/.local/bin/uv")),
-            "pip",
-            "install",
-            "--python",
-            str(PYTHON),
-            "--no-deps",
-            "-e",
-            str(LIBRARY_DIR),
-            "-e",
-            str(EXPERIMENT_DIR),
-        ]
+        [*command, "--no-default-groups", "--group", "jax-cuda"],
+        cwd=EXPERIMENT_DIR,
+        env=env,
     )
 
 
@@ -389,64 +331,24 @@ def validate_publication_path(results_dir: str | Path | None) -> None:
 
 
 def validate_runtime(spec: dict[str, Any]) -> dict[str, str]:
-    if _JAX_IMAGE:
-        # A separate process releases the probe's CUDA context before training.
-        try:
-            output = subprocess.check_output(
-                [
-                    str(_JAX_ENV / "bin/python"),
-                    str(_STAGED_ARTIFACT_DIR / "jax_preflight.py"),
-                    *spec["run_argv"][1:],
-                ],
-                cwd=EXPERIMENT_DIR,
-                env=experiment_env(""),
-                text=True,
-            )
-        except subprocess.CalledProcessError as error:
-            raise RuntimeError("JAX CUDA 13 preflight failed") from error
-        runtime = json.loads(output)
-        if spec["push_results"]:
-            validate_publication_path(runtime.get("results_dir"))
-        return runtime
-
-    import gymnasium
-    import ray
-    import torch
-
-    torch_version = torch.__version__.split("+", 1)[0]
-    if ray.__version__ != spec["ray_version"]:
-        raise RuntimeError("Ray version mismatch")
-    if spec.get("delivery") == "runpod-flash-artifact":
-        try:
-            torch_parts = tuple(int(part) for part in torch_version.split(".")[:2])
-        except ValueError as error:
-            raise RuntimeError("Torch version is not parseable") from error
-        if not (2, 9) <= torch_parts < (3, 0):
-            raise RuntimeError("Flash requires Torch >=2.9,<3")
-    elif torch_version != spec["torch_version"]:
-        raise RuntimeError("Torch version mismatch")
-    if gymnasium.__version__ != spec["gymnasium_version"]:
-        raise RuntimeError("Gymnasium version mismatch")
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA is unavailable")
-    cuda_version = str(torch.version.cuda or "")
-    if spec.get("delivery") == "runpod-flash-artifact":
-        try:
-            cuda_parts = tuple(int(part) for part in cuda_version.split(".")[:2])
-        except ValueError as error:
-            raise RuntimeError("CUDA version is not parseable") from error
-        if cuda_parts < (12, 8):
-            raise RuntimeError("Flash requires a CUDA runtime >=12.8")
-    elif not cuda_version.startswith("13."):
-        raise RuntimeError("CUDA 13 runtime is required")
-    return {
-        "gpu_name": torch.cuda.get_device_name(0),
-        "cuda_version": cuda_version,
-        "ray_version": ray.__version__,
-        "torch_version": torch_version,
-        "gymnasium_version": gymnasium.__version__,
-        "python_version": platform.python_version(),
-    }
+    # A separate process releases the probe's CUDA context before training.
+    try:
+        output = subprocess.check_output(
+            [
+                str(_JAX_ENV / "bin/python"),
+                str(_STAGED_ARTIFACT_DIR / "jax_preflight.py"),
+                *spec["run_argv"][1:],
+            ],
+            cwd=EXPERIMENT_DIR,
+            env=experiment_env(""),
+            text=True,
+        )
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError("JAX CUDA 13 preflight failed") from error
+    runtime = json.loads(output)
+    if spec["push_results"]:
+        validate_publication_path(runtime.get("results_dir"))
+    return runtime
 
 
 def _json_object(path: Path, label: str) -> dict[str, Any]:
@@ -468,86 +370,6 @@ def _results_directory(
     if "--smoke" in run_argv and "--publish-smoke" not in run_argv:
         return module_dir / ".smoke" / run_name / "results"
     return module_dir / "results" / run_name
-
-
-def _training_iterations(path: Path) -> list[float]:
-    """Read valid positive training iterations from a JSON-lines file."""
-    try:
-        lines = path.read_text().splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
-    iterations: list[float] = []
-    for line in lines:
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            continue
-        if not isinstance(row, dict):
-            continue
-        for key, value in row.items():
-            if key == "iteration" and isinstance(value, (int, float)):
-                if not isinstance(value, bool) and math.isfinite(value) and value > 0:
-                    iterations.append(float(value))
-                    continue
-            if (
-                (key == "training_iteration" or key.endswith("/training_iteration"))
-                and isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and math.isfinite(value)
-                and value > 0
-            ):
-                iterations.append(float(value))
-    return iterations
-
-
-def _runtime_artifacts_directory(
-    experiment_dir: Path,
-    run_manifest: dict[str, Any],
-) -> Path:
-    runtime = run_manifest.get("runtime")
-    raw_path = runtime.get("artifacts_dir") if isinstance(runtime, dict) else None
-    if not isinstance(raw_path, str) or not raw_path:
-        raise RuntimeError("run manifest runtime omitted artifacts_dir")
-    repository = experiment_dir.resolve()
-    candidate = Path(raw_path)
-    if not candidate.is_absolute():
-        candidate = repository / candidate
-    try:
-        artifacts_dir = candidate.resolve(strict=True)
-    except OSError as error:
-        raise RuntimeError(
-            "runtime artifacts_dir is not an existing directory"
-        ) from error
-    if not artifacts_dir.is_dir():
-        raise RuntimeError("runtime artifacts_dir is not an existing directory")
-    try:
-        artifacts_dir.relative_to(repository)
-    except ValueError as error:
-        raise RuntimeError(
-            "runtime artifacts_dir escapes the experiment repository"
-        ) from error
-    return artifacts_dir
-
-
-def _manifest_represents_path(
-    files: list[object],
-    artifact_relative_path: str,
-) -> bool:
-    for row in files:
-        if not isinstance(row, dict):
-            continue
-        relative_path = row.get("relative_path")
-        key = row.get("key")
-        if relative_path == artifact_relative_path:
-            return True
-        if isinstance(key, str) and (
-            key == artifact_relative_path
-            or key.endswith(f"/{artifact_relative_path}")
-        ):
-            return True
-    return False
 
 
 def _jax_updates(manifest: dict[str, Any], files: list[object], prefix: str) -> int:
@@ -576,27 +398,6 @@ def _jax_updates(manifest: dict[str, Any], files: list[object], prefix: str) -> 
         if path not in uploaded:
             raise RuntimeError(f"Missing uploaded JAX training evidence: {path}")
     return updates
-
-
-def _training_progress_paths(
-    results_dir: Path,
-    run_manifest: dict[str, Any],
-) -> list[Path]:
-    paths = [
-        results_dir / "training_curves.jsonl",
-        results_dir / "progress.jsonl",
-    ]
-    runtime = run_manifest.get("runtime")
-    raw_artifacts = runtime.get("artifacts_dir") if isinstance(runtime, dict) else None
-    if isinstance(raw_artifacts, str) and raw_artifacts:
-        candidate = Path(raw_artifacts)
-        paths.extend(
-            [
-                candidate / "metrics.jsonl",
-                candidate / "progress.jsonl",
-            ]
-        )
-    return paths
 
 
 def validate_run_outputs(
@@ -641,14 +442,8 @@ def validate_run_outputs(
             or size < 0
         ):
             raise RuntimeError("remote artifact manifest file is incomplete")
-        relative = str(row.get("relative_path") or key).lower()
-        if "checkpoint" in relative or relative.endswith(
-            (".pt", ".pth", ".ckpt", ".pkl")
-        ):
+        if str(row.get("relative_path")).startswith("checkpoints/"):
             checkpoint_keys.append(key)
-    if not checkpoint_keys:
-        raise RuntimeError("no checkpoint-like uploaded artifact was recorded")
-    training_iterations: list[float] = []
     bucket = remote_manifest.get("bucket")
     prefix = remote_manifest.get("prefix")
     if not isinstance(bucket, str) or not bucket:
@@ -656,50 +451,13 @@ def validate_run_outputs(
     if not isinstance(prefix, str) or not prefix.strip("/"):
         raise RuntimeError("remote artifact manifest omitted prefix")
     prefix = prefix.strip("/")
-    expect_jax = requested_runtime(run_argv) == "jax"
-    if expect_jax and run_manifest.get("hardware", {}).get("jax_backend") != "gpu":
+    if run_manifest.get("hardware", {}).get("jax_backend") != "gpu":
         raise RuntimeError("run manifest does not prove JAX GPU execution")
-    if expect_jax or "jax_runner" in run_manifest:
-        training_iterations.append(_jax_updates(run_manifest, files, prefix))
-        # Surface the final checkpoint even when earlier saves exceed the
-        # provider output limit.
-        final = f"/checkpoints/step_{run_manifest['env_steps']:012d}/"
-        checkpoint_keys.sort(key=lambda key: final not in key)
-    else:
-        for progress_path in _training_progress_paths(results_dir, run_manifest):
-            training_iterations.extend(_training_iterations(progress_path))
-            if training_iterations:
-                break
-    unrepresented_tune_evidence = False
-    if not training_iterations:
-        artifacts_dir = _runtime_artifacts_directory(experiment_dir, run_manifest)
-        for result_path in sorted(artifacts_dir.glob("tune/**/result.json")):
-            try:
-                resolved_result = result_path.resolve(strict=True)
-                artifact_relative_path = resolved_result.relative_to(
-                    artifacts_dir
-                ).as_posix()
-            except (OSError, ValueError) as error:
-                raise RuntimeError(
-                    "Tune result.json escapes runtime artifacts_dir"
-                ) from error
-            result_iterations = _training_iterations(resolved_result)
-            if not result_iterations:
-                continue
-            if _manifest_represents_path(files, artifact_relative_path):
-                training_iterations.extend(result_iterations)
-            else:
-                unrepresented_tune_evidence = True
-    if not training_iterations:
-        if unrepresented_tune_evidence:
-            raise RuntimeError(
-                "Tune result.json with positive training_iteration is missing "
-                "from remote artifact manifest"
-            )
-        raise RuntimeError(
-            "no valid positive training_iteration in training_curves.jsonl, "
-            "legacy progress.jsonl, or uploaded Tune result.json"
-        )
+    updates = _jax_updates(run_manifest, files, prefix)
+    # Surface the final checkpoint even when earlier saves exceed the
+    # provider output limit.
+    final = f"/checkpoints/step_{run_manifest['env_steps']:012d}/"
+    checkpoint_keys.sort(key=lambda key: final not in key)
     return {
         "results_dir": results_dir,
         "run_manifest_path": run_manifest_path,
@@ -709,7 +467,7 @@ def validate_run_outputs(
         "artifact_file_count": len(files),
         # Keep provider output compact; the uploaded manifest retains all keys.
         "checkpoint_keys": checkpoint_keys[:20],
-        "training_iteration": max(training_iterations),
+        "training_iteration": updates,
     }
 
 
@@ -989,17 +747,12 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             library_sha=library_sha,
             runtime=runtime,
         )
-        experiment_argv = spec["run_argv"]
-        if _JAX_IMAGE or spec.get("delivery") == "runpod-flash-artifact":
-            # Console-script execution fixes sys.path[0] to /usr/local/bin in
-            # the managed Flash runtime. Module execution keeps the experiment
-            # checkout (cwd) importable as a namespace package.
-            experiment_argv = [
-                str(_JAX_ENV / "bin/python" if _JAX_IMAGE else PYTHON),
-                "-m",
-                "harness.cli",
-                *spec["run_argv"][1:],
-            ]
+        experiment_argv = [
+            str(_JAX_ENV / "bin/python"),
+            "-m",
+            "harness.cli",
+            *spec["run_argv"][1:],
+        ]
         launch_env = experiment_env(mlflow_run_id)
         completed = (
             run_with_heartbeat(

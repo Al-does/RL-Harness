@@ -30,6 +30,5 @@ COPY devops/serverless/jax_preflight.py jax_preflight.py
 COPY devops/runpod/execution /opt/runpod/devops/runpod/execution
 ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility \
-    NVIDIA_REQUIRE_CUDA="cuda>=13.0" \
-    RLH_SERVERLESS_RUNTIME=jax
+    NVIDIA_REQUIRE_CUDA="cuda>=13.0"
 ENTRYPOINT ["/opt/venv/bin/python", "-u", "/opt/runpod/serverless_handler.py"]
