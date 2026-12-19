@@ -588,9 +588,12 @@ def validate_run_outputs(
     experiment_dir: Path,
     run_argv: list[str],
     run_name: str,
+    *,
+    results_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Validate local completion, durable artifacts, and training evidence."""
-    results_dir = _results_directory(experiment_dir, run_argv, run_name)
+    if results_dir is None:
+        results_dir = _results_directory(experiment_dir, run_argv, run_name)
     run_manifest_path = results_dir / "run_manifest.json"
     remote_manifest_path = results_dir / "remote_artifacts.json"
     run_manifest = _json_object(run_manifest_path, "run_manifest.json")
@@ -958,6 +961,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         progress(job, "phase=BOOTSTRAP: exact commits checked out; installing")
         install_sources()
         runtime = validate_runtime(spec)
+        results_override = runtime.pop("results_dir", None)
         progress(
             job,
             "phase=TRAINING: "
@@ -1005,6 +1009,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             EXPERIMENT_DIR,
             spec["run_argv"],
             spec["run_name"],
+            results_dir=Path(results_override) if results_override else None,
         )
         finish_mlflow(mlflow_run_id, "FINISHED", strict=True)
         mlflow_prefix = upload_mlflow(spec["run_name"])

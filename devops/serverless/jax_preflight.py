@@ -28,12 +28,12 @@ def parse_jax_options(argv: list[str]) -> argparse.Namespace:
 
 
 def probe(argv: list[str]) -> dict[str, str]:
-    parse_jax_options(argv)
+    options = parse_jax_options(argv)
     device = preflight_jax("cuda4090")
     cuda_version = version("nvidia-cuda-runtime")
     if device.platform != "gpu" or not cuda_version.startswith("13."):
         raise RuntimeError("Serverless JAX requires a CUDA 13 GPU")
-    return {
+    metadata = {
         "runtime": "jax",
         "gpu_name": device.device_kind,
         "cuda_version": cuda_version,
@@ -45,6 +45,10 @@ def probe(argv: list[str]) -> dict[str, str]:
         "python_version": platform.python_version(),
         "lock_sha256": hashlib.sha256(Path("uv.lock").read_bytes()).hexdigest(),
     }
+    # Relative overrides use the training process's working directory.
+    if options.results_dir is not None:
+        metadata["results_dir"] = str(options.results_dir.absolute())
+    return metadata
 
 
 if __name__ == "__main__":

@@ -1456,10 +1456,13 @@ def test_handler_requires_completed_jax_budget_and_uploaded_final_state(tmp_path
         validate_run_outputs(tmp_path, argv, RUN_NAME)
 
 
+@pytest.mark.parametrize("custom_results", [False, True])
 def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, custom_results
 ):
     args = _up_args()
+    if custom_results:
+        args.run += ' --results-dir "custom results"'
     job = build_job_request(
         _cfg(tmp_path), run_argv=parse_run_command(args.run + " --runtime jax", RUN_NAME),
         run_name=RUN_NAME, experiment_ref=SHA_A, library_ref=SHA_B,
@@ -1515,7 +1518,9 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
             assert argv[3:] == job["input"]["run_argv"][1:]
             assert env["JAX_PLATFORMS"] == "cuda"
             calls.append("train")
-            _write_jax_evidence(tmp_path)
+            results = _write_jax_evidence(tmp_path)
+            if custom_results:
+                results.rename(tmp_path / "custom results")
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(handler_module.subprocess, "check_output", probe)
@@ -1531,6 +1536,9 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
     result = json.loads(uploaded[output["serverless_result_key"]])
     assert result["training_iteration"] == 2
     assert result["lock_sha256"] == hashlib.sha256(b"locked").hexdigest()
+    assert "results_dir" not in result
+    if custom_results:
+        assert (tmp_path / "custom results" / "serverless_result.json").is_file()
 
 
 def test_handler_accepts_uploaded_tune_only_training_evidence(tmp_path):
