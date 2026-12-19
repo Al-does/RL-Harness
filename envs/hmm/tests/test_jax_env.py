@@ -8,7 +8,7 @@ jax = pytest.importorskip("jax")
 import jax.numpy as jnp  # noqa: E402
 
 from envs.hmm import ActionDecision, HMMEnv, HMMModel, TransitionEvent  # noqa: E402
-from envs.hmm.jax_env import JaxHMMEnv  # noqa: E402
+from envs.hmm.jax_env import EdgeTask, JaxControlledHMMEnv, JaxHMMEnv  # noqa: E402
 
 EPISODE_LENGTH = 6
 
@@ -196,3 +196,78 @@ def test_step_autoreset_restarts_after_truncation():
     assert bool(out.truncated) and int(out.state.step) == 0
     np.testing.assert_array_equal(np.asarray(out.obs), 0.0)
     assert float(np.asarray(out.final_obs).sum()) == 1.0
+
+
+@pytest.mark.parametrize("computed", [False, True])
+def test_custom_task_resolves_action_and_carries_memory_across_steps(computed):
+    # Reset always emits zero and arrives at 0. Control sets both outputs.
+    kernels = np.zeros((2, 2, 2, 2))
+    kernels[0, 0, :, 0] = kernels[1, 1, :, 1] = 1.0
+    model = HMMModel(
+        initial_distribution=[0.5, 0.5],
+        transition_matrix=kernels[0].sum(axis=0),
+        emission_matrix=kernels[0].sum(axis=2).T,
+        edge_transition_matrices=kernels[0],
+    )
+
+    def reward(event, memory):
+        changed = event.state_before != event.state_after
+        correct = event.raw_token_before == memory["last"]
+        return changed & correct, {"last": event.raw_token_after}
+
+    task = EdgeTask(
+        num_actions=2,
+        kernels=(lambda action: jnp.asarray(kernels)[action]) if computed else kernels,
+        reset=lambda key: {"last": jnp.int32(0)},
+        resolve_action=lambda action, memory: action ^ memory["last"],
+        reward=reward,
+        action_features=np.eye(2),
+    )
+    env = JaxControlledHMMEnv(model, task, episode_length=2, delay=1)
+    reset = jax.jit(env.reset)
+    step = jax.jit(env.step)
+    obs, state = reset(jax.random.key(0))
+    np.testing.assert_array_equal(obs, np.zeros(4))
+    assert state.belief is None and state.pending_posterior is None
+    first = step(jax.random.key(1), state, 1)
+    assert first.reward == 1 and first.executed_action == 1
+    assert first.state.task_state["last"] == 1
+    assert not first.terminated and not first.truncated
+    np.testing.assert_array_equal(first.obs, [1, 0, 0, 1])
+    second = step(jax.random.key(2), first.state, 1)
+    assert second.reward == 1 and second.executed_action == 0
+    assert not second.terminated and second.truncated and second.state.step == 2
+    np.testing.assert_array_equal(second.obs, [0, 1, 1, 0])
+    _, fresh = reset(jax.random.key(3))
+    assert fresh.task_state["last"] == 0
+
+
+def test_delayed_filter_reveals_previous_edge_then_predicts_executed_edge():
+    model = asymmetric_edge_model()
+    edges = model.edge_transition_matrices
+    kernels = np.stack([edges, edges[:, :, ::-1]])
+    task = EdgeTask(2, kernels, reward=lambda event, memory: (0.0, memory))
+    env = JaxControlledHMMEnv(model, task, episode_length=4, delay=1, track_belief=True)
+    _, state = env.reset(jax.random.key(0))
+    prior = model.initial_distribution
+    np.testing.assert_allclose(state.belief, prior @ model.transition_matrix, atol=1e-6)
+    step = jax.jit(env.step)
+    previous = edges
+    for index, action in enumerate((1, 0, 1, 1)):
+        out = step(jax.random.key(index + 1), state, action)
+        visible = int(out.obs.argmax())
+        assert visible == state.raw_token
+        prior = prior @ previous[visible]
+        prior /= prior.sum()
+        previous = kernels[action]
+        expected = prior @ previous.sum(axis=0)
+        np.testing.assert_allclose(out.state.belief, expected, atol=1e-6)
+        state = out.state
+
+
+def test_bad_controlled_table_rejected_before_rollout():
+    model = asymmetric_edge_model()
+    kernels = model.edge_transition_matrices[None, ...] * 0.5
+    task = EdgeTask(1, kernels, reward=lambda event, memory: (0.0, memory))
+    with pytest.raises(ValueError, match="sum to one"):
+        JaxControlledHMMEnv(model, task, episode_length=4)
