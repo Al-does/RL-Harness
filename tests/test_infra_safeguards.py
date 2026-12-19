@@ -361,6 +361,7 @@ def test_self_destruct_refuses_to_rent_without_a_github_token(monkeypatch, capsy
 def test_run_defaults_to_durable_teardown_without_explicit_self_destruct(
     monkeypatch, capsys
 ):
+    monkeypatch.setattr("devops.vast.provision.b2_env_for_remote", lambda: {"B2_BUCKET": "bucket"})
     monkeypatch.setattr("devops.vast.provision.resolve_github_token", lambda args: None)
 
     assert (
