@@ -58,6 +58,21 @@ RLlib extension points. Use mixins only for cooperative framework hooks.
 
 ## JAX runtime
 
+Optimize for the time from a new recipe to its first checked result and for
+the total time of a multi-seed study. Preserve historical scientific behavior
+through the recorded pair of revisions and lockfile. Drive new abstractions
+from an actual experiment that needs them.
+
+Choose the nearest contract before extending the library:
+
+- [Environment state and transitions](envs/AGENTS.md) and
+  [collection, model memory and updates](learners/AGENTS.md)
+- [Objectives, masks and training-only heads](losses/AGENTS.md)
+- [Runtime, checkpointing and recovery](harness/AGENTS.md) and
+  [offline probes](analysis/AGENTS.md)
+
+### Implementation
+
 - Default to JAX for new recipes and library development. Use `--runtime jax`
   to preflight CPU or CUDA before recipe import even in mixed environments.
   Keep Ray and Torch out of JAX import paths. With both installed, omitting
@@ -95,6 +110,12 @@ Compute probe activations on demand. Do not add them to replay or rollout
 storage unless the experiment explicitly requires exact training-time data.
 
 ## Performance and tests
+
+- Measure cold wall time and steady-state training on matched devices, shapes,
+  seeds and actual steps. Include analysis and durable storage when reporting
+  time to a finished study. Inspect `jax_timing` in the manifest for first
+  chunk, subsequent chunks and checkpoint costs. Synchronize at timing
+  boundaries and check the outputs against the same workload.
 
 - Keep forward, loss, and other hot-path operations on-device. Do not add
   `.cpu()`, `.numpy()`, or scalar synchronization to training paths.
