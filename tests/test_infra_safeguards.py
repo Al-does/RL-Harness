@@ -873,8 +873,6 @@ def test_self_destruct_publishes_only_compact_results_to_launch_branch(
     artifacts_file.parent.mkdir(parents=True)
     artifacts_file.write_text("blob")
 
-    from devops.vast import self_destruct
-
     def git(*args):
         return subprocess.run(
             ["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True
@@ -889,36 +887,37 @@ def test_self_destruct_publishes_only_compact_results_to_launch_branch(
     archived.write_text("{}")
     git("add", "--", archived.relative_to(tmp_path).as_posix())
     git("commit", "-m", "previous result")
+    git("init", "--bare", "origin.git")
+    git("remote", "add", "origin", str(tmp_path / "origin.git"))
+    branch = "cursor/test-branch"
+    if remote_exists:
+        # Another worker published a different run after this one launched.
+        other = results_file.with_name("other.json")
+        other.write_text("{}")
+        git("add", "--", other.relative_to(tmp_path).as_posix())
+        git("commit", "-m", "other result")
+        git("push", "origin", f"HEAD:refs/heads/{branch}")
+        git("switch", "--detach", "HEAD^")
     assert collect_compact_result_paths(tmp_path) == [results_file]
     archived.write_text("updated")
-    unrelated = tmp_path / "local.py"
-    unrelated.write_text("local = True")
-    git("add", "--", "local.py")
+    if remote_exists:
+        unrelated = tmp_path / "local.py"
+        unrelated.write_text("local = True")
+        git("add", "--", "local.py")
 
-    calls = []
-    run = self_destruct._run
-
-    def fake_remote(args, cwd=None, **kwargs):
-        calls.append((args, cwd))
-        if args[1] in {"fetch", "push", "merge"}:
-            missing = args[1] == "fetch" and not remote_exists
-            return SimpleNamespace(returncode=int(missing), stdout="", stderr="")
-        return run(args, cwd=cwd, **kwargs)
-
-    monkeypatch.setattr(self_destruct, "_run", fake_remote)
     assert push_results(
-        branch="cursor/test-branch",
-        run_name="test",
-        instance_id="1",
-        repo=tmp_path,
+        branch=branch, run_name="test", instance_id="1", repo=tmp_path, attempts=1,
     )
-    assert git("show", "--format=", "--name-only").splitlines() == [
-        path.relative_to(tmp_path).as_posix() for path in (archived, results_file)
-    ]
-    assert git("diff", "--cached", "--name-only").splitlines() == ["local.py"]
-    assert (["git", "push", "origin", "HEAD:refs/heads/cursor/test-branch"], tmp_path) in calls
-    assert ((["git", "merge", "--no-edit", "FETCH_HEAD"], tmp_path) in calls) == remote_exists
-    assert not any(args[:2] == ["git", "rebase"] for args, _ in calls)
+    published = git("--git-dir=origin.git", "ls-tree", "-r", "--name-only", branch)
+    expected = [archived, results_file]
+    if remote_exists:
+        expected.append(other)
+    assert published.splitlines() == sorted(
+        path.relative_to(tmp_path).as_posix() for path in expected
+    )
+    if remote_exists:
+        assert git("diff", "--cached", "--name-only").splitlines() == ["local.py"]
+    assert git("worktree", "list", "--porcelain").count("worktree ") == 1
 
 
 def test_compact_result_collection_excludes_gitignored_b2_indexes(tmp_path):

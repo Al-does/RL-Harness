@@ -26,6 +26,7 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -215,6 +216,27 @@ def push_results(
         )
         return False
 
+    # A scoped commit can leave unrelated edits staged. Git refuses to merge
+    # into a dirty index, so publish from a detached worktree in that case.
+    staged_edits = _run(["git", "diff", "--cached", "--quiet"], cwd=repo)
+    if staged_edits.returncode == 0:
+        return _push_committed_results(repo, branch, attempts, log)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        checkout = Path(tmp) / "publish"
+        added = _run(
+            ["git", "worktree", "add", "--detach", str(checkout), "HEAD"], cwd=repo,
+        )
+        if added.returncode:
+            _log(f"git worktree add failed: {added.stderr.strip()}", log)
+            return False
+        try:
+            return _push_committed_results(checkout, branch, attempts, log)
+        finally:
+            _run(["git", "worktree", "remove", str(checkout)], cwd=repo)
+
+
+def _push_committed_results(repo: Path, branch: str, attempts: int, log) -> bool:
     delay = 1.0
     for i in range(1, attempts + 1):
         fetched = _run(["git", "fetch", "origin", branch], cwd=repo)
