@@ -98,6 +98,8 @@ storage unless the experiment explicitly requires exact training-time data.
 - Keep forward, loss, and other hot-path operations on-device. Do not add
   `.cpu()`, `.numpy()`, or scalar synchronization to training paths.
 - Generic tests use inline fixtures rather than named experiments.
+- Put suites that require RLlib in `tests/legacy/`. Keep shared behavior
+  in the base suite so a clean JAX install exercises it too.
 - Environment tests cover environment/domain behavior.
 - Experiment smoke tests live in the researcher's experiment repo.
 - Extend the existing suite for a specific uncovered failure. Start a new test

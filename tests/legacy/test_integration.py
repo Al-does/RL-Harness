@@ -9,6 +9,7 @@ from pathlib import Path
 
 import gymnasium as gym
 import numpy as np
+import pytest
 import ray
 import torch
 from ray import tune
@@ -41,12 +42,8 @@ from learners.models import (
 from ray.rllib.algorithms.ppo.torch.ppo_torch_learner import PPOTorchLearner
 
 
-class AdamWLearner(ConfigurableOptimizerMixin, PPOTorchLearner):
+class OptimizerLearner(ConfigurableOptimizerMixin, PPOTorchLearner):
     """Inline Learner leaf for optimizer integration coverage."""
-
-
-class MuonLearner(ConfigurableOptimizerMixin, PPOTorchLearner):
-    """Inline Learner leaf for Muon (+ AdamW aux) integration coverage."""
 
 
 class IQNTinyModel(IQNValueMixin, MLPModel):
@@ -284,8 +281,12 @@ def test_tiny_idaac_runs_policy_value_and_adversarial_updates(tmp_path):
     assert all(TrackingIDAACTorchLearner.policy_saw_updated_discriminator)
 
 
-def test_tiny_ppo_with_configurable_adamw(tmp_path):
-    context = make_context(tmp_path, "adamw")
+@pytest.mark.parametrize(
+    "optimizer, kwargs",
+    [("adamw", {"weight_decay": 0.01}), ("muon", {"momentum": 0.95})],
+)
+def test_tiny_ppo_with_configurable_optimizer(tmp_path, optimizer, kwargs):
+    context = make_context(tmp_path, optimizer)
     config = (
         PPOConfig()
         .environment(TinyEnv)
@@ -293,43 +294,10 @@ def test_tiny_ppo_with_configurable_adamw(tmp_path):
         .learners(
             num_learners=0,
             num_gpus_per_learner=0,
-            learner_class=AdamWLearner,
+            learner_class=OptimizerLearner,
             learner_config_dict={
-                "optimizer/type": "adamw",
-                "optimizer/kwargs": {"weight_decay": 0.01},
-            },
-        )
-        .training(
-            lr=3e-4,
-            train_batch_size_per_learner=32,
-            minibatch_size=16,
-            num_epochs=1,
-        )
-        .debugging(seed=42)
-    )
-
-    result = run_algorithm(
-        config,
-        context,
-        should_stop=lambda values: values["training_iteration"] >= 1,
-    )
-
-    assert result["training_iteration"] == 1
-
-
-def test_tiny_ppo_with_configurable_muon(tmp_path):
-    context = make_context(tmp_path, "muon")
-    config = (
-        PPOConfig()
-        .environment(TinyEnv)
-        .env_runners(num_env_runners=0, num_envs_per_env_runner=1)
-        .learners(
-            num_learners=0,
-            num_gpus_per_learner=0,
-            learner_class=MuonLearner,
-            learner_config_dict={
-                "optimizer/type": "muon",
-                "optimizer/kwargs": {"momentum": 0.95},
+                "optimizer/type": optimizer,
+                "optimizer/kwargs": kwargs,
             },
         )
         .training(
