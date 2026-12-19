@@ -186,12 +186,13 @@ replaced from the remaining pool. On-box `uv sync` also fails after
 ## JAX-ready by default (`UV_SYNC_GROUPS`)
 
 Bootstrap runs `uv sync --group jax-cuda` in the experiment repo (logged to
-`/root/uv_sync.log`), so every box has both the torch and the JAX CUDA stacks;
-never SSH in to sync by hand or prefix `--run` with `uv sync`. The group list
+`/root/uv_sync.log`). This installs the JAX CUDA stack. Repos with legacy
+recipes also select the library's `legacy` extra for Torch. The group list
 is `UV_SYNC_GROUPS` in `config.py`, forwarded as `VAST_UV_SYNC_GROUPS`.
-Readiness requires `torch.cuda.is_available()` and, with the JAX CUDA plugin
-installed, `jax.default_backend() == "gpu"`, so a box never silently trains on
-CPU.
+Readiness checks Torch CUDA when installed. A JAX-only install, an explicit
+`jax-cuda` group or an installed JAX CUDA plugin requires a GPU backend
+and a successful compiled JAX operation. Run with `--runtime jax` in a
+mixed installation.
 
 The experiment repo must define every listed group: a missing group fails the
 sync and therefore bootstrap. To launch a ref that predates `jax-cuda`, add
