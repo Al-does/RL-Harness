@@ -47,7 +47,7 @@ def probe(argv: list[str]) -> dict[str, str]:
     }
     # Relative overrides use the training process's working directory.
     if options.results_dir is not None:
-        metadata["results_dir"] = str(options.results_dir.absolute())
+        metadata["results_dir"] = str(options.results_dir.resolve())
     return metadata
 
 

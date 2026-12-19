@@ -376,6 +376,18 @@ def _execution_helper(name: str) -> Any:
     return module
 
 
+def validate_publication_path(results_dir: str | Path | None) -> None:
+    """Match the results publisher's Git pathspec and artifact exclusions."""
+    if results_dir is None:
+        return
+    path = Path(os.path.normpath(EXPERIMENT_DIR / results_dir))
+    root = EXPERIMENT_DIR / "experiments"
+    if root not in path.parents or "artifacts" in path.relative_to(root).parts:
+        raise ValueError(
+            "--self-destruct requires --results-dir under experiments/ outside artifacts/"
+        )
+
+
 def validate_runtime(spec: dict[str, Any]) -> dict[str, str]:
     if _JAX_IMAGE:
         # A separate process releases the probe's CUDA context before training.
@@ -392,7 +404,10 @@ def validate_runtime(spec: dict[str, Any]) -> dict[str, str]:
             )
         except subprocess.CalledProcessError as error:
             raise RuntimeError("JAX CUDA 13 preflight failed") from error
-        return json.loads(output)
+        runtime = json.loads(output)
+        if spec["push_results"]:
+            validate_publication_path(runtime.get("results_dir"))
+        return runtime
 
     import gymnasium
     import ray

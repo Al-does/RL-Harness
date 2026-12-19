@@ -693,6 +693,15 @@ def test_jax_dry_run_resolves_fork_and_rejects_incompatible_workers(monkeypatch,
     args.run = f"{command} --no-upload-a"
     assert cmd_up(args, cfg) == 2
     assert "requires --upload-artifacts" in capsys.readouterr().out
+    args.run = f"{command} --results-dir custom"
+    assert cmd_up(args, cfg) == 0
+    args.self_destruct = True
+    for directory in ("custom", "experiments/../custom", "experiments/test/artifacts/run"):
+        args.run = f"{command} --results-dir={directory}"
+        assert cmd_up(args, cfg) == 2
+        assert "--self-destruct requires --results-dir" in capsys.readouterr().out
+    args.run = f"{command} --results-dir experiments/test/results/custom"
+    assert cmd_up(args, cfg) == 0
 
 
 def test_up_requires_b2_durability_contract_before_spend(
@@ -1539,6 +1548,8 @@ def test_jax_image_bootstraps_locked_training_and_returns_durable_evidence(
     assert "results_dir" not in result
     if custom_results:
         assert (tmp_path / "custom results" / "serverless_result.json").is_file()
+        with pytest.raises(ValueError, match="--self-destruct requires --results-dir"):
+            handler_module.validate_runtime(dict(job["input"], push_results=True))
 
 
 def test_handler_accepts_uploaded_tune_only_training_evidence(tmp_path):

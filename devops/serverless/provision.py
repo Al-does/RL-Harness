@@ -30,7 +30,7 @@ from harness.storage.b2 import b2_env_for_remote
 
 from .client import ServerlessClient, ServerlessClientError, resolve_api_key
 from .config import CONFIG, LEGACY_IMAGE_DIGEST, ServerlessConfig
-from .handler import requested_runtime
+from .handler import requested_runtime, validate_publication_path
 from .jax_preflight import parse_jax_options
 from .redaction import redact_metadata, redact_sensitive, sensitive_values
 from .retrieve import load_manifest, retrieve_manifest_artifacts
@@ -658,7 +658,9 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         if runtime == "jax":
             if image_digest == LEGACY_IMAGE_DIGEST:
                 raise ValueError("--runtime jax requires a JAX worker image digest")
-            parse_jax_options(run_argv[1:])
+            options = parse_jax_options(run_argv[1:])
+            if args.self_destruct:
+                validate_publication_path(options.results_dir)
         target = resolve_target(
             args.experiment_repo_url,
             experiment_checkout(args.experiment_repo),

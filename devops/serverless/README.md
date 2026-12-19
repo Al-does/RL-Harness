@@ -186,6 +186,9 @@ uv run python -m devops.serverless.provision up ... --yes
 ```
 
 `--self-destruct` only requests a compact results push to the results branch.
+For JAX jobs that request a push, keep any `--results-dir` override under
+`experiments/` and outside `artifacts/` so Git can publish the compact files.
+For other custom paths, omit `--self-destruct` and retrieve results from B2.
 The worker writes `serverless_result.json` before that push. It validates
 `run_manifest.json` and `remote_artifacts.json`: completion, nonempty hashed
 uploads, a checkpoint-like artifact, and positive `training_iteration` are
