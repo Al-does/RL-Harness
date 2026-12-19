@@ -10,10 +10,12 @@ import shlex
 import sys
 import time
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from devops.git_targets import experiment_checkout, resolve_target
 from devops.runpod.execution.fallback import FallbackPolicy, decide_fallback
 from devops.runpod.execution.phases import (
     JobReport,
@@ -24,10 +26,13 @@ from devops.runpod.execution.phases import (
 from devops.runpod.execution.preflight import PreflightError, run_preflight
 from devops.runpod.execution.progress import classify_provider_status, emit_phase
 from devops.runpod.execution.resources_plan import print_resource_cost_plan
+from devops.runpod.pods.images import LEGACY_POD_DIGEST
 from harness.storage.b2 import b2_env_for_remote
 
 from .client import ServerlessClient, ServerlessClientError, resolve_api_key
-from .config import CONFIG, ServerlessConfig
+from .config import CONFIG, LEGACY_IMAGE_DIGEST, ServerlessConfig
+from .handler import validate_publication_path, validate_runtime_flag
+from .jax_preflight import parse_jax_options
 from .redaction import redact_metadata, redact_sensitive, sensitive_values
 from .retrieve import load_manifest, retrieve_manifest_artifacts
 
@@ -49,8 +54,12 @@ _SAFE_OUTPUT_FIELDS = {
     "job_id",
     "gpu_name",
     "cuda_version",
-    "ray_version",
-    "torch_version",
+    "runtime",
+    "jax_version",
+    "jaxlib_version",
+    "jax_cuda_plugin_version",
+    "optax_version",
+    "lock_sha256",
     "gymnasium_version",
     "python_version",
     "training_iteration",
@@ -106,16 +115,33 @@ def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
     from devops.runpod.pods import provision as pods_provision
 
     print("  FALLBACK: launching equivalent Pods job after Serverless failure")
+    # The Serverless image starts a queue worker. Pods need their own entrypoint.
+    pod_cfg = replace(
+        pods_provision.CONFIG,
+        EXPERIMENT_REPO_URL=cfg.EXPERIMENT_REPO_URL,
+        EXPERIMENT_REPO_SLUG=cfg.EXPERIMENT_REPO_URL.removeprefix(
+            "https://github.com/"
+        ).removesuffix(".git"),
+        LIBRARY_REPO_URL=cfg.LIBRARY_REPO_URL,
+    )
+    command = parse_run_command(args.run, args.run_name)
+    # The Pod runner needs GitHub access for checkout and publication.
+    # Limit the training command to the same credentials as a queue worker.
+    command = ["env", "-u", "GH_TOKEN", "-u", "RUNPOD_API_KEY", *command]
     pods_argv = [
         "up",
+        "--image",
+        args.pod_image,
         "--commit",
         args.experiment_ref,
         "--library-commit",
         args.library_ref,
-        "--image",
-        args.image or cfg.IMAGE or "",
+        "--max-price",
+        str(args.max_price),
+        "--disk",
+        str(args.disk or cfg.DISK_GB),
         "--run",
-        args.run,
+        shlex.join(command),
         "--run-name",
         args.run_name,
         "--max-age",
@@ -127,7 +153,8 @@ def _fallback_pods(args: argparse.Namespace, cfg: ServerlessConfig) -> int:
         pods_argv.append("--self-destruct")
     if args.results_branch:
         pods_argv.extend(["--results-branch", args.results_branch])
-    return pods_provision.main(pods_argv)
+    pod_args = pods_provision.build_parser().parse_args(pods_argv)
+    return pods_provision.cmd_up(pod_args, pod_cfg)
 
 
 def parse_run_command(run_cmd: str, run_name: str) -> list[str]:
@@ -142,7 +169,7 @@ def parse_run_command(run_cmd: str, run_name: str) -> list[str]:
         raise ValueError(
             "--run must invoke an experiments.*.experiment module"
         )
-    if argv.count("--upload-artifacts") != 1:
+    if argv.count("--upload-artifacts") != 1 or "--no-upload-artifacts" in argv:
         raise ValueError("--run must include --upload-artifacts exactly once")
     run_ids: list[str] = []
     for index, value in enumerate(argv):
@@ -154,6 +181,7 @@ def parse_run_command(run_cmd: str, run_name: str) -> list[str]:
             run_ids.append(value.partition("=")[2])
     if run_ids != [run_name]:
         raise ValueError("--run must contain exactly one --run-id equal to --run-name")
+    validate_runtime_flag(argv)
     return argv
 
 
@@ -315,24 +343,26 @@ def terminal_output_proves_success(
         "job_id",
         "remote_manifest_key",
         "serverless_result_key",
+        "canonical_manifest_key",
+        "gpu_name",
+        "jax_version",
+        "jaxlib_version",
+        "jax_cuda_plugin_version",
+        "optax_version",
     )
-    workload_flag = safe.get("workload_success")
-    status_ok = safe.get("status") == "completed" or workload_flag is True
-    valid = bool(
-        status_ok
-        and (workload_flag is True or workload_flag is None)
+    valid = (
+        safe.get("runtime") == "jax"
+        and safe.get("workload_success") is True
         and all(isinstance(safe.get(key), str) and safe[key] for key in required_strings)
-        and float(safe.get("training_iteration") or 0) > 0
-        and int(safe.get("artifact_file_count") or 0) > 0
+        and type(safe.get("training_iteration")) is int
+        and safe["training_iteration"] > 0
+        and type(safe.get("artifact_file_count")) is int
+        and safe["artifact_file_count"] > 0
+        and str(safe.get("cuda_version")).startswith("13.")
+        and re.fullmatch(r"[0-9a-f]{64}", str(safe.get("lock_sha256"))) is not None
+        and safe["canonical_manifest_key"].endswith("/metadata/durability_manifest.json")
         and isinstance(safe.get("checkpoint_keys"), list)
         and bool(safe["checkpoint_keys"])
-        and (
-            safe.get("canonical_manifest_key") is None
-            or (
-                isinstance(safe.get("canonical_manifest_key"), str)
-                and bool(safe["canonical_manifest_key"])
-            )
-        )
     )
     if not valid or entry is None:
         return valid
@@ -509,6 +539,7 @@ def build_job_request(
     if ttl_ms <= execution_timeout_ms or ttl_ms > cfg.MAX_JOB_HOURS * 3_600_000:
         raise ValueError("job TTL must exceed execution timeout and be <= 7 days")
     job_input = {
+        "runtime": "jax",
         "run_argv": run_argv,
         "run_name": run_name,
         "experiment_repo_url": cfg.EXPERIMENT_REPO_URL,
@@ -516,9 +547,6 @@ def build_job_request(
         "library_repo_url": cfg.LIBRARY_REPO_URL,
         "library_ref": library_ref,
         "image_digest": image_digest,
-        "ray_version": cfg.RAY_VERSION,
-        "torch_version": cfg.TORCH_VERSION,
-        "gymnasium_version": cfg.GYMNASIUM_VERSION,
         "push_results": push_results,
         "results_branch": results_branch,
     }
@@ -615,11 +643,28 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         library_ref = _require_sha(args.library_ref, "--library-ref")
         image, image_digest = resolve_image(args.image or cfg.IMAGE)
         run_argv = parse_run_command(args.run, args.run_name)
+        if image_digest == LEGACY_IMAGE_DIGEST:
+            raise ValueError("Serverless requires a JAX worker image digest")
+        if args.fallback == "pods":
+            if not args.pod_image:
+                raise ValueError("--fallback pods requires --pod-image")
+            _, pod_digest = resolve_image(args.pod_image)
+            if pod_digest == LEGACY_POD_DIGEST:
+                raise ValueError("--pod-image requires a JAX Pod image")
+        options = parse_jax_options(run_argv[1:])
+        if args.self_destruct:
+            validate_publication_path(options.results_dir)
+        target = resolve_target(
+            args.experiment_repo_url,
+            experiment_checkout(args.experiment_repo),
+            default=cfg.EXPERIMENT_REPO_URL,
+        )
+        cfg = replace(cfg, EXPERIMENT_REPO_URL=target.url)
         env = build_endpoint_env(
             github_token=github_token,
             forward_b2=True,
         )
-    except ValueError as error:
+    except (ValueError, OSError) as error:
         print(error)
         return 2
     local_secrets = _known_local_secrets(*sensitive_values(env))
@@ -669,9 +714,6 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         "resolving refs, verifying fetchability, resources, and image",
         at=_utc_now(),
     )
-    if not cfg.EXPERIMENT_REPO_URL:
-        print("Experiment clone URL is required; configure EXPERIMENT_REPO_URL")
-        return 2
     try:
         plan = run_preflight(
             experiment_ref=experiment_ref,
@@ -682,7 +724,6 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
             run_argv=run_argv,
             available_gpus=float(cfg.GPU_COUNT),
             estimate=estimate,
-            default_profile="cuda4090_gpuinfer",
             github_token=github_token,
             verify_image=not bool(getattr(args, "skip_image_probe", False)),
             verify_remote_refs=not bool(
@@ -719,6 +760,8 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         at=_utc_now(),
     )
     print_resource_cost_plan(plan, backend="serverless")
+    print(f"  experiment URL:  {cfg.EXPERIMENT_REPO_URL}")
+    print("  runtime:         jax")
     print(
         f"  policy:         {cfg.GPU_POOLS[0]} x{cfg.GPU_COUNT}, workers "
         f"{cfg.WORKERS_MIN}..{cfg.WORKERS_MAX}, idle {cfg.IDLE_TIMEOUT_S}s, "
@@ -800,6 +843,7 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
             endpoint = client.get_endpoint(endpoint_id)
             if not isinstance(endpoint, dict) or not endpoint.get("id"):
                 raise RuntimeError(f"reuse-endpoint {endpoint_id} not found")
+            validate_endpoint_response(endpoint, create_request)
             created_at = time.time()
             name = str(endpoint.get("name") or name)
         else:
@@ -822,6 +866,7 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
             "estimated_cost": estimate,
             "phases": report.to_dict()["phases"],
             "resource_contract": plan.resource_contract.to_dict(),
+            "runtime": "jax",
             "fallback_policy": fallback_policy.value,
             "reused_endpoint": reused,
         }
@@ -832,12 +877,8 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
         entry["endpoint_policy_verified"] = True
         _record(state, entry)
         save_state(state, cfg)
-        if not reused:
-            cuda_endpoint = client.update_endpoint_cuda_policy(endpoint_id)
-            validate_cuda_policy_response(
-                cuda_endpoint,
-                cfg.REQUIRED_CUDA_VERSION,
-            )
+        cuda_endpoint = client.update_endpoint_cuda_policy(endpoint_id)
+        validate_cuda_policy_response(cuda_endpoint, cfg.REQUIRED_CUDA_VERSION)
         entry["cuda_policy_verified"] = True
         entry["required_cuda_version"] = cfg.REQUIRED_CUDA_VERSION
         entry["cuda_policy_verified_at_iso"] = _utc_now()
@@ -965,6 +1006,8 @@ def cmd_up(args, cfg: ServerlessConfig) -> int:
                     report.canonical_manifest_key = terminal_output.get(
                         "canonical_manifest_key"
                     )
+                    if report.canonical_manifest_key:
+                        print(f"  canonical_manifest_key={report.canonical_manifest_key}")
                     if pub_status in {"failed", "warning"}:
                         print(
                             "  workload_success=true; publication_status="
@@ -1514,6 +1557,8 @@ def build_parser() -> argparse.ArgumentParser:
         "up", help="create, monitor, verify, and clean one disposable job"
     )
     up.add_argument("--run", required=True, metavar="CMD")
+    up.add_argument("--experiment-repo", metavar="PATH")
+    up.add_argument("--experiment-repo-url", metavar="URL")
     up.add_argument(
         "--experiment-ref", "--commit", dest="experiment_ref", required=True
     )
@@ -1521,6 +1566,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--library-ref", "--library-commit", dest="library_ref", required=True
     )
     up.add_argument("--image")
+    up.add_argument("--pod-image", help="digest-pinned JAX Pod image for --fallback pods")
     up.add_argument("--run-name")
     up.add_argument("--results-branch")
     up.add_argument(

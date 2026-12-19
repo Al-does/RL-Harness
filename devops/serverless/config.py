@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
+LEGACY_IMAGE_DIGEST = "sha256:6497d446f14046c581e188fbb60bea4253684b6d5a72655e9a8265967bdcfcab"
 
 
 @dataclass(frozen=True)
@@ -22,16 +23,9 @@ class ServerlessConfig:
     EXPERIMENT_REPO_URL: str = ""
     DEFAULT_RESULTS_BRANCH: str = "results"
 
-    # Set only after the adjacent Dockerfile has been published to a registry
+    # Set only after the adjacent Dockerfile.jax has been published to a registry
     # that Serverless can pull anonymously. Overrides must remain digest-pinned.
     IMAGE: str | None = None
-    IMAGE_BASE: str = (
-        "ghcr.io/al-does/rl-harness-runpod"
-        "@sha256:1257ac0a0f2b57b80022849a96fa1d9a5bfffff69fabbf233b3cf45dc665fb3c"
-    )
-    RAY_VERSION: str = "2.56.0"
-    TORCH_VERSION: str = "2.12.1"
-    GYMNASIUM_VERSION: str = "1.2.2"
 
     MANAGED_NAME_PREFIX: str = "rlh-serverless-"
     # Ordered provider fallback: prefer RTX 4090, then accept 24 GB

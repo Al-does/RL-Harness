@@ -1,13 +1,39 @@
 # `envs/` — reusable environments and domain logic
 
 Each `envs/<name>/` package implements a reusable environment or benchmark
-domain. Environments do not belong inside individual experiments.
+domain. Prototype new environments and tasks in the experiment repo. Promote
+them with their domain tests once the contract is clear.
 
-## Contract
+## Compiled JAX environments
+
+Bind static parameters in Python before tracing. Provide `reset(key)` returning
+`(obs, state)` and `step(key, state, action)` returning a named tuple with
+`obs`, `state`, `reward`, `terminated`, `truncated` and optional diagnostics.
+Use the pre-reset observation even at an episode boundary. The collector
+owns resets and truncation bootstrapping. Carry all changing state in
+fixed-shape pytrees, split fresh keys, and keep host conversions outside
+the compiled rollout.
+
+```python
+import jax
+from envs.rocksample.jax_env import JaxRockSampleEnv
+
+env = JaxRockSampleEnv.from_instance(n=5, k=7, episode_length=100)
+obs, state = jax.vmap(env.reset)(jax.random.split(jax.random.key(42), 32))
+step_batch = jax.jit(jax.vmap(env.step))
+```
+
+RockSample uses fixed layouts and resamples qualities at reset. An east
+exit terminates even on the last allowed step. Other time limits truncate.
+For controlled edge models and consumer-defined tasks, see `hmm/AGENTS.md`.
+For interactive Gymnasium stepping of a discrete JAX environment, wrap it
+with `envs.jax_gym.JaxGymEnv(env)`. It defaults to flat float32 observations
+in [0, 1] and exposes the current device state for inspection.
+
+## Gymnasium environments
 
 - Implement the Gymnasium API.
-- Accept validated behavior through `env_config` supplied by
-  `AlgorithmConfig.environment(...)`.
+- Validate the configuration supplied to the environment constructor.
 - Keep defaults explicit and deterministic under a supplied seed.
 - Expose correct observation and action spaces.
 - Keep reusable filters, wrappers, solvers, and analytic baselines with their
@@ -44,7 +70,7 @@ analysis must not read private attributes such as `_s` or `_filter`.
 ## Boundaries and tests
 
 Environment packages may contain environment-focused tests and reusable
-domain solver tests. Move model, RLModule, Learner, probe-pipeline, and training
+domain solver tests. Move model, learner, probe-pipeline, and training
 tests to their owning packages.
 
 Training loops and supervised workflows do not belong under `envs/`. Keep

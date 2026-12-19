@@ -310,7 +310,7 @@ def factored_model(
     couplings: Sequence[Mapping[str, Any] | FactorCoupling] = (),
     token_map: np.ndarray | Sequence[Any] | None = None,
 ) -> HMMModel:
-    """RLlib-serializable import-path factory for :func:`compose_hmm_factors`."""
+    """Compose HMM factors from serializable import paths and settings."""
 
     return compose_hmm_factors(
         [_component_factory(specification) for specification in factors],

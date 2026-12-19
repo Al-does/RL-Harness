@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from devops.runpod.pods import container_entrypoint
 from devops.runpod.pods.client import (
     RunPodClient,
     RunPodClientError,
@@ -13,6 +14,7 @@ from devops.runpod.pods.client import (
     reject_explicitly_unsafe_pod,
 )
 from devops.runpod.pods.config import RunPodConfig
+from devops.runpod.pods.images import LEGACY_POD_DIGEST
 from devops.runpod.pods.provision import (
     _ssh_command,
     build_create_request,
@@ -53,7 +55,7 @@ def test_create_request_explicitly_requires_community_on_demand(tmp_path):
     request = build_create_request(
         cfg,
         name="test",
-        image="pytorch/pytorch@sha256:abc",
+        image="example/jax-pod@sha256:abc",
         disk_gb=30,
         regions=["US"],
         env={"RUNPOD_RUN_CMD": "rl-harness test.experiment"},
@@ -294,10 +296,6 @@ def test_dry_run_validates_without_creating_pod(tmp_path, monkeypatch, capsys):
     cfg = _cfg(tmp_path)
     monkeypatch.setenv("RUNPOD_API_KEY", "runpod-secret")
     monkeypatch.setenv("GH_TOKEN", "github-secret")
-    monkeypatch.setattr(
-        "devops.runpod.pods.provision.resolve_image_digest",
-        lambda image: ("pytorch/pytorch@sha256:abc", "sha256:abc"),
-    )
     args = build_parser().parse_args(
         [
             "up",
@@ -311,11 +309,36 @@ def test_dry_run_validates_without_creating_pod(tmp_path, monkeypatch, capsys):
         ]
     )
 
+    assert cmd_up(args, cfg) == 2
+    assert "--image is required" in capsys.readouterr().out
+    args.image = f"example/pod@{LEGACY_POD_DIGEST}"
+    assert cmd_up(args, cfg) == 2
+    assert "JAX Pod image" in capsys.readouterr().out
+    args.image = "example/jax-pod@sha256:" + "d" * 64
     assert cmd_up(args, cfg) == 0
     output = capsys.readouterr().out
     assert "interruptible" in output
     assert "no Pods created" in output
     assert not cfg.STATE_PATH.exists()
+
+
+def test_pod_preflights_locked_jax_environment_and_storage(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setenv("B2_BUCKET", "bucket")
+    monkeypatch.setenv("GH_TOKEN", "github-secret")
+    monkeypatch.setattr(
+        container_entrypoint, "run", lambda args, **kw: calls.append((args, kw))
+    )
+    venv = container_entrypoint.install_environment(tmp_path)
+    sync, probe = calls
+    assert sync[0] == ["uv", "sync", "--locked", "--no-default-groups", "--group", "jax-cuda"]
+    assert sync[1]["cwd"] == tmp_path
+    assert "GH_TOKEN" not in sync[1]["env"]
+    assert venv == tmp_path / ".venv"
+    assert probe[0][:2] == [str(venv / "bin/python"), "-c"]
+    assert "import boto3" in probe[0][2]
+    assert "preflight_jax('cuda4090')" in probe[0][2]
+    assert probe[1]["env"]["JAX_PLATFORMS"] == "cuda"
 
 
 def test_runpod_disallows_disabling_max_age(tmp_path, monkeypatch):

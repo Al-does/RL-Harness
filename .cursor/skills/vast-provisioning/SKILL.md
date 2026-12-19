@@ -18,9 +18,8 @@ run a command in `tmux`.
 > soon as you're done. See [Max-age cap](#max-age-cap-hard-cost-backstop).
 
 > **COST WARNING:** boxes bill hourly the moment they reach `running`, and
-> storage bills from creation. **ALWAYS** `destroy` boxes when done. `state.json`
-> + `destroy --all` is the backstop. Never leave this task without confirming
-> no boxes remain (`status`, or check <https://console.vast.ai/instances/>).
+> storage bills from creation. Track each instance ID from this session.
+> Use `destroy --id <your-id>` when done and verify teardown with `status`.
 
 > **DO NOT TAKE OVER ANOTHER AGENT'S BOX:** multiple Cursor agents (or git
 > worktrees) can run on the same Mac against the same vast.ai account. Each
@@ -70,7 +69,7 @@ uv run --group devops python -m devops.vast.provision up -n 2 --gpu RTX_3090 --d
 
 # Rent 1 on-demand box, run a smoke train in tmux, auto-open a terminal tab
 uv run --group devops python -m devops.vast.provision up -n 1 \
-  --run "rl-harness experiments.mess3_belief_geometry_2026_07.reward_only.experiment --seed 0 --smoke" --yes
+  --run "rl-harness MODULE --runtime jax --hardware cuda4090 --seed 0 --smoke --publish-smoke" --yes
 
 # See tracked boxes + live status
 uv run --group devops python -m devops.vast.provision status
@@ -100,7 +99,7 @@ repo: `--self-destruct` (default on with `--run`), `--no-self-destruct`,
 `--run-name NAME`, `--results-branch NAME`, `--github-token`,
 `--teardown-on-error`, and `--durability {required,compact-only}`. Durability defaults to `required` for
 self-destruct runs and automatically preflights/forwards B2. Use
-`compact-only` only when losing checkpoints and raw Tune history is deliberate.
+`compact-only` only when losing checkpoints and raw metrics is deliberate.
 `destroy`: `--all` or `--id <id> ...` (`--yes` skips confirm).
 `reap`: `--max-age HOURS` (override), `--yes`.
 `inspect <id>`: redacted metadata (never use `vastai show instance --raw`).
@@ -136,26 +135,25 @@ Notes:
   spelling (`gpu_ram>=23` style queries in the SDK can sanity-check supply).
 - Prices move fast; always judge from the dry-run price column, not the
   ballparks above.
-- All of these run the same pinned image and locked cu13 torch wheels (sm_90+
-  supported); flag only unusual capability gaps to the user.
+- Check the locked CUDA dependencies of the experiment revision against the
+  selected GPU.
 
 ## `--run` semantics
 
 The command runs in the repo dir inside a detached `tmux` session named `run`.
-The runner activates the pre-synced `.venv` first; do **not** prefix the command
-with `uv run`, because Ray would otherwise recreate the uv environment for
-worker processes. Example:
-`--run "rl-harness experiments.mess3_belief_geometry_2026_07.reward_only.experiment --seed 0"`.
+The runner activates the synced `.venv`. Use its CLI directly, for example
+`--run "rl-harness MODULE --runtime jax --hardware cuda4090 --seed 0"`.
+Substitute the experiment's dotted leaf module for `MODULE`.
 
 ## JAX is installed by default
 
-Bootstrap runs `uv sync --group jax-cuda` (log: `/root/uv_sync.log`), so every
-box is ready for both torch and JAX studies, and readiness is refused unless
-torch and JAX can each use the GPU. Do not SSH in to run `uv sync --group
-jax-cuda` or prefix `--run` with it. The group list is `UV_SYNC_GROUPS` in
-`devops/vast/config.py`; a group missing from the experiment repo fails the
-sync and therefore bootstrap; to launch a ref that predates `jax-cuda`, add the
-group to that ref's `pyproject.toml` (and `uv lock`).
+Bootstrap runs `uv sync --locked --group jax-cuda` and checks that JAX can use the
+GPU. See `/root/uv_sync.log` and
+`UV_SYNC_GROUPS` in `devops/vast/config.py`. Check that the selected
+experiment ref defines the requested groups.
+
+Use `--publish-smoke` for a durable remote smoke. Historical launchers and
+their instructions live on the paired `legacy-rllib` tags.
 
 ## Self-destruct (push results, then destroy)
 
@@ -168,7 +166,7 @@ explicit **`--branch`**; `--commit` and detached-HEAD launches require
 **Git vs B2:** Git publication is path-scoped to `experiments/**/results/**`;
 `artifacts/` and `.smoke/` are never pushed. Experiment recipes choose what
 goes in each tree — typically JSON curves and manifests in `results/`,
-checkpoints and Tune trees in `artifacts/` (B2). If an agent saves a plot under
+checkpoints and raw metrics in `artifacts/` (B2). If an agent saves a plot under
 `results/` on purpose, it will be published.
 
 Per-experiment `artifacts/` trees are ignored by Git, so checkpoints and raw
@@ -209,7 +207,7 @@ print(VastAI(api_key=open('$HOME/.vast_api_key').read().strip()).logs(<INSTANCE_
 ```
 
 Readiness = `actual_status == running` **and** `/root/.vast_ready` exists (env
-fully `uv sync`ed and torch CUDA validated). Bootstrap failures write
+fully `uv sync`ed and accelerator validated). Bootstrap failures write
 `/root/.vast_bootstrap_failed`; `provision up` returns nonzero if any created
 box fails readiness. Sync is capped at 20 minutes by default to fail fast on
 pathologically slow hosts.
@@ -248,14 +246,11 @@ pathologically slow hosts.
   flaky SSH key propagation — if a box never becomes reachable, `destroy` it and
   re-run to land on a different host.
 - The default `pytorch/pytorch:2.5.1-cuda12.4-cudnn9-devel` image is the
-  live-validated RTX 4090 base. `uv sync` installs the repository's locked
-  torch wheel; no custom torch index is required. Bootstrap hard-fails if torch
-  cannot use CUDA despite the offer's `cuda_max_good` gate.
+  live-validated RTX 4090 base. The active virtual environment uses the
+  experiment lockfile's training dependencies.
 - Bootstrap logs cgroup CPU quota, host load, and PCIe link generation/width.
-  `harness/hardware.py` caps Ray's logical CPU resources and experiment resource
-  sizing to the same cgroup-aware CPU count.
 - If a `provision up` process is interrupted, an instance may already be
-  created; run `status` / `destroy --all` to be safe.
+  created. Check `status` and target only your instance with `destroy --id ID`.
 
 ## Full reference
 

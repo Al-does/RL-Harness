@@ -26,6 +26,7 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -66,69 +67,53 @@ def resolve_publish_branch(explicit: str | None = None) -> str:
     return "main"
 
 
-def _is_gitignored(repo: Path, relative: str) -> bool:
-    """True when ``relative`` is excluded by the experiment repo's gitignore."""
-
-    check = _run(["git", "check-ignore", "-q", "--", relative], cwd=repo)
-    return check.returncode == 0
-
-
-def collect_compact_result_paths(repo: Path) -> list[Path]:
-    """Return compact result files under ``experiments/**/results/**``."""
-    experiments = repo / "experiments"
-    if not experiments.is_dir():
-        return []
-    paths: list[Path] = []
-    for path in experiments.rglob("*"):
-        if not path.is_file() or path.name.startswith("."):
-            continue
-        relative = path.relative_to(repo).as_posix()
-        if "/artifacts/" in f"/{relative}/":
-            continue
-        if "/.smoke/" in f"/{relative}/":
-            continue
-        if "/results/" not in f"/{relative}/":
-            continue
-        if _is_gitignored(repo, relative):
-            continue
-        paths.append(path)
-    return sorted(paths)
-
-
-def pending_run_manifests(repo: Path) -> list[Path]:
-    """Return terminal run manifests changed by the current remote run."""
-
+def _changed_result_paths(repo: Path) -> list[Path]:
+    """Find changed compact files without walking archived runs or ignored trees."""
+    # One NUL-delimited record per path, even for renames and unusual filenames.
     status = _run(
         [
-            "git",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=all",
-            "--",
-            "experiments",
+            "git", "status", "--porcelain=v1", "-z", "--no-renames",
+            "--untracked-files=all", "--", "experiments",
         ],
         cwd=repo,
     )
     if status.returncode != 0:
-        return []
-    manifests = []
+        raise RuntimeError(f"git status failed: {status.stderr.strip()}")
+    paths = []
     for entry in status.stdout.split("\0"):
         if not entry:
             continue
-        relative = entry[3:]
-        if relative.endswith("/results/run_manifest.json"):
-            manifests.append(repo / relative)
+        relative = Path(entry[3:])
+        directories = relative.parts[:-1]
+        if "results" not in directories or relative.name.startswith("."):
             continue
-        if relative.endswith("/run_manifest.json") and "/results/" in relative:
-            manifests.append(repo / relative)
-    return sorted(set(manifests))
+        if "artifacts" in directories or ".smoke" in directories:
+            continue
+        paths.append(repo / relative)
+    return sorted(paths)
+
+
+def collect_compact_result_paths(repo: Path) -> list[Path]:
+    """Publish new or modified files, excluding deletions."""
+    return [path for path in _changed_result_paths(repo) if path.is_file()]
+
+
+def pending_run_manifests(repo: Path) -> list[Path]:
+    """Return run manifests changed by the current remote run."""
+    return [
+        path for path in _changed_result_paths(repo)
+        if path.name == "run_manifest.json"
+    ]
 
 
 def required_durability_completed(repo: Path, log=print) -> bool:
     """Verify pending runs reached terminal state and completed B2 upload."""
 
-    manifests = pending_run_manifests(repo)
+    try:
+        manifests = pending_run_manifests(repo)
+    except RuntimeError as error:
+        _log(str(error), log)
+        return False
     if not manifests:
         _log("required durability found no pending run manifest", log)
         return False
@@ -152,10 +137,15 @@ def required_durability_completed(repo: Path, log=print) -> bool:
     return True
 
 
-def _run(args: list[str], cwd: Optional[Path] = None) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        args, cwd=str(cwd or experiment_repo_root()),
-        capture_output=True, text=True,
+def _run(
+    args: list[str], cwd: Optional[Path] = None, *, paths: bytes | None = None,
+) -> subprocess.CompletedProcess:
+    # Text mode would normalize carriage returns in Git’s NUL-delimited paths.
+    result = subprocess.run(
+        args, cwd=str(cwd or experiment_repo_root()), capture_output=True, input=paths,
+    )
+    return subprocess.CompletedProcess(
+        args, result.returncode, os.fsdecode(result.stdout), os.fsdecode(result.stderr)
     )
 
 
@@ -187,19 +177,23 @@ def push_results(
     """
     repo = repo or experiment_repo_root()
     branch = resolve_publish_branch(branch)
-    result_paths = collect_compact_result_paths(repo)
+    try:
+        result_paths = collect_compact_result_paths(repo)
+    except RuntimeError as error:
+        _log(str(error), log)
+        return False
     if not result_paths:
         _log("no new compact experiment results to push", log)
         return True
 
-    for path in result_paths:
-        add = _run(
-            ["git", "add", "--", path.relative_to(repo).as_posix()],
-            cwd=repo,
-        )
-        if add.returncode != 0:
-            _log(f"git add failed: {add.stderr.strip()}", log)
-            return False
+    # Bound the number of Git invocations and avoid shell argument limits.
+    # Restrict the commit too so unrelated staged changes stay local.
+    paths = b"".join(os.fsencode(path.relative_to(repo)) + b"\0" for path in result_paths)
+    pathspec = ["--pathspec-from-file=-", "--pathspec-file-nul"]
+    add = _run(["git", "--literal-pathspecs", "add", *pathspec], cwd=repo, paths=paths)
+    if add.returncode != 0:
+        _log(f"git add failed: {add.stderr.strip()}", log)
+        return False
 
     staged = _run(["git", "diff", "--cached", "--quiet"], cwd=repo)
     if staged.returncode == 0:
@@ -211,7 +205,10 @@ def push_results(
         if instance_id
         else f"results: {run_name}"
     )
-    commit = _run(["git", "commit", "-m", label], cwd=repo)
+    commit = _run(
+        ["git", "--literal-pathspecs", "commit", "--only", "-m", label, *pathspec],
+        cwd=repo, paths=paths,
+    )
     if commit.returncode != 0:
         _log(
             f"git commit failed: {commit.stderr.strip() or commit.stdout.strip()}",
@@ -219,6 +216,27 @@ def push_results(
         )
         return False
 
+    # A scoped commit can leave unrelated edits staged. Git refuses to merge
+    # into a dirty index, so publish from a detached worktree in that case.
+    staged_edits = _run(["git", "diff", "--cached", "--quiet"], cwd=repo)
+    if staged_edits.returncode == 0:
+        return _push_committed_results(repo, branch, attempts, log)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        checkout = Path(tmp) / "publish"
+        added = _run(
+            ["git", "worktree", "add", "--detach", str(checkout), "HEAD"], cwd=repo,
+        )
+        if added.returncode:
+            _log(f"git worktree add failed: {added.stderr.strip()}", log)
+            return False
+        try:
+            return _push_committed_results(checkout, branch, attempts, log)
+        finally:
+            _run(["git", "worktree", "remove", str(checkout)], cwd=repo)
+
+
+def _push_committed_results(repo: Path, branch: str, attempts: int, log) -> bool:
     delay = 1.0
     for i in range(1, attempts + 1):
         fetched = _run(["git", "fetch", "origin", branch], cwd=repo)

@@ -1,9 +1,10 @@
 # Reproducible random streams
 
-Every run keeps one externally supplied root seed. The CLI, run context,
-manifest, Tune trial config, and RLlib `.debugging(seed=...)` value continue to
-record that root unchanged. Internal code derives independent NumPy
-`SeedSequence` children instead of adding numeric offsets to it.
+Every run keeps one externally supplied root seed. The CLI, run context and
+manifest record that seed. JAX training consumes an explicit key. Split
+keys for successive draws and use stable purpose IDs with `jax.random.fold_in`
+for independent streams. Checkpoint the training keys with the learner state.
+For host-side work, derive independent NumPy `SeedSequence` children.
 
 ## Stream hierarchy
 
@@ -27,12 +28,6 @@ and `episode_length`. Consequently, extra policy samples cannot move later
 environment resets, and presentation scrambling or episode-length
 randomization cannot move latent-state or emission streams.
 
-Stochastic post-hoc Torch policies use a local `torch.Generator` seeded from
-`policy_sampling`. CPU and CUDA sample on the inference device. When a PyTorch
-build lacks local MPS generators, offline probing samples from a local CPU
-generator and transfers only the sampled noise or action; it never advances
-the global Torch RNG.
-
 ## Stable child identifiers
 
 Purpose names map to explicit numeric spawn keys. Unlike
@@ -46,6 +41,6 @@ To add a stream safely:
    workflow's stream mapping;
 2. derive it with `named_seed_sequences()` or `child_seed_sequence()`;
 3. pass the `SeedSequence` or a NumPy generator internally;
-4. call `seed_sequence_to_int()` only at APIs, such as Gym or Torch seeding,
+4. call `seed_sequence_to_int()` only at APIs, such as Gymnasium seeding,
    that require a plain integer;
 5. add a reproducibility test without renumbering existing keys.

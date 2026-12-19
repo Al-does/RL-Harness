@@ -17,9 +17,9 @@ It measures accessibility, not causal use or a uniquely identified internal mode
    encoder receptive field, not merely one layer's window. Delayed observations
    may distinguish a filtered source belief from a decision-time arrival belief.
 3. **Separate fit and evaluation.** Use independent trajectories or context groups.
-   Tune on training groups only; never split correlated timesteps to choose a
-   regularizer. Retain float64 targets and raw predictions. Keep final confirmation
-   data out of checkpoint, layer, alternative-model, and threshold selection.
+   Choose the regularizer using whole training groups. Retain float64 targets
+   and raw predictions. Keep final confirmation data out of checkpoint, layer,
+   alternative-model, and threshold selection.
 4. **Fit the primary probe and controls.** Start with the training mean, current
    observable branch, exact next-outcome probabilities and their logs; record the
    convention for zero log-probabilities. For RL,
@@ -43,8 +43,9 @@ It measures accessibility, not causal use or a uniquely identified internal mode
 
 | Task | API |
 |---|---|
-| Restore a trusted native module without an Algorithm | `analysis.checkpoints.load_module_only` |
-| Restore a portable module export | `analysis.checkpoints.load_portable_module` |
+| Find published training checkpoints | `analysis.checkpoints.discover_checkpoints` |
+| Inspect progress and recipe settings | `harness.jax_checkpoints.read_checkpoint_metadata` |
+| Restore inference parameters | `harness.jax_checkpoints.load_model_snapshot` |
 | Collect representations and public targets | `analysis.rollouts.collect_batched_rollout_data` with experiment adapters |
 | Filter complete action/outcome histories or suffixes | `analysis.probes.transducer.filter_operator_histories` |
 | Run grouped probes, baselines, contrasts, and nulls | `analysis.belief_geometry.evaluate_belief_geometry` |
@@ -59,11 +60,11 @@ It measures accessibility, not causal use or a uniquely identified internal mode
 | Attach saved per-site/task scores without recalculation | `analysis.simplex.ExplorerScore`, `add_explorer_scores` |
 | Inspect variance/subspaces | `analysis.probes.variance_geometry`, `regression_factor_geometry` |
 
-`load_module_only` accepts a native module directory or an Algorithm checkpoint
-containing the requested module. It never falls back to full Algorithm restoration.
-Load only trusted checkpoints; verify downloaded artifacts through the configured
-storage client without exposing credentials. Use full `load_algorithm` only when
-Algorithm state is genuinely required.
+For offline probes, pass `model_snapshot=lambda state: state.params` to
+`run_jax` during training. Rebuild the model from the recipe and call
+`load_model_snapshot(path, model.init(jax.random.key(0)))` on the CPU backend.
+This reads only `metadata.json` and `model.bin`. Checkpoint discovery looks
+for full training checkpoints, which also require `state.bin`.
 
 ## Minimal composition
 

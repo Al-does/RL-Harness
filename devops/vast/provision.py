@@ -336,7 +336,6 @@ def build_env(
         "VAST_INSTANCE_LABEL": instance_label,
         "VAST_UV_SYNC_TIMEOUT_S": str(int(cfg.UV_SYNC_TIMEOUT_S)),
         "VAST_UV_SYNC_STALL_S": str(int(cfg.UV_SYNC_STALL_S)),
-        "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
         "GIT_USER_NAME": cfg.GIT_USER_NAME,
         "GIT_USER_EMAIL": cfg.GIT_USER_EMAIL,
     }
@@ -406,6 +405,10 @@ def print_offer_table(picked: list[RankedOffer], offer_type: str, log=print) -> 
 # readiness (SSH sentinel poll)
 # ---------------------------------------------------------------------------
 
+class LockMismatchError(RuntimeError):
+    """All offers would install the same incompatible revisions."""
+
+
 def wait_for_ready_ssh(
     host: str, port: int, identity: Path, cfg: VastConfig, log=print,
     *, instance_id: Optional[int] = None, vast_client=None,
@@ -432,6 +435,8 @@ def wait_for_ready_ssh(
             reason = subprocess.run(base + ["cat /root/.vast_bootstrap_failed"],
                                     capture_output=True, text=True).stdout.strip()
             log(f"  bootstrap FAILED on {host}: {reason}")
+            if reason.startswith("LOCK_MISMATCH:"):
+                raise LockMismatchError(reason)
             return False
         ready = subprocess.run(base + ["test -f /root/.vast_ready"],
                                capture_output=True, text=True)
@@ -445,6 +450,8 @@ def wait_for_ready_ssh(
                 logs = vast_client.v.logs(int(instance_id), tail=200)
             except Exception:
                 logs = ""
+            if "ERROR: LOCK_MISMATCH:" in logs:
+                raise LockMismatchError("Check the experiment lock and harness revision")
             if "env ready -> /root/.vast_ready" in logs or "bootstrap complete" in logs:
                 if not stamped:
                     log("  warning: could not write /root/vast_instance_id via SSH")
@@ -700,7 +707,7 @@ def cmd_up(args, cfg: VastConfig) -> int:
     def create_one(ranked: RankedOffer) -> Optional[dict]:
         nonlocal shot
         shot += 1
-        instance_label = f"rllib-{run_name}-{shot}-{uuid.uuid4().hex[:6]}"
+        instance_label = f"rlh-{run_name}-{shot}-{uuid.uuid4().hex[:6]}"
         bid = None
         if offer_type == "interruptible":
             bid = (
@@ -759,18 +766,21 @@ def cmd_up(args, cfg: VastConfig) -> int:
         entry["ready"] = ready
         return entry, ready
 
-    def destroy_unready(entry: dict, reason: str) -> None:
+    def destroy_unready(entry: dict, reason: str, *, quarantine: bool = True) -> None:
         iid = entry["id"]
         machine = entry.get("machine_id")
         public_ip = entry.get("public_ip") or entry.get("host")
-        log(f"  destroying unready instance {iid} ({reason}); "
-            f"excluding machine {machine}"
-            + (f" / ip {public_ip}" if public_ip else ""))
+        log(f"  destroying unready instance {iid} ({reason})")
         try:
             client.destroy_instance(iid)
         except Exception as error:  # noqa: BLE001 — best-effort cleanup
             detail = redact_sensitive(error, secrets=(api_key,))
             log(f"  warning: destroy {iid} failed: {detail}")
+        else:
+            unrecord_instance(cfg, iid)
+        if not quarantine:
+            return
+        log(f"  excluding machine {machine}" + (f" / ip {public_ip}" if public_ip else ""))
         if machine is not None:
             failed_machines.add(str(machine))
         host = entry.get("host")
@@ -785,7 +795,6 @@ def cmd_up(args, cfg: VastConfig) -> int:
             public_ip=quarantine_ip,
             reason=reason,
         )
-        unrecord_instance(cfg, iid)
 
     # Create a concurrent batch, wait for readiness, then replace any failed
     # hosts from the remaining ranked pool so one bad machine does not consume
@@ -815,6 +824,11 @@ def cmd_up(args, cfg: VastConfig) -> int:
                 entry = futures[future]
                 try:
                     entry, ready = future.result()
+                except LockMismatchError as error:
+                    log(f"  stopping replacement rentals: {error}")
+                    offers_left.clear()
+                    destroy_unready(entry, "incompatible lockfile", quarantine=False)
+                    continue
                 except Exception as error:  # noqa: BLE001 — isolate one host failure
                     ready = False
                     detail = redact_sensitive(error, secrets=(api_key,))
