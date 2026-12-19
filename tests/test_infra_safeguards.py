@@ -629,7 +629,7 @@ def test_bootstrap_turns_uv_groups_into_group_flags(groups, expected):
     bootstrap = (
         Path(__file__).resolve().parents[1] / "devops" / "vast" / "bootstrap.sh"
     ).read_text()
-    assert 'uv sync "${UV_SYNC_ARGS[@]}" > >(tee -a "$UV_LOG") 2>&1 &' in bootstrap
+    assert 'uv sync "${UV_SYNC_ARGS[@]}" > "$UV_LOG" 2>&1 &' in bootstrap
     assert 'fail "uv sync ${UV_SYNC_ARGS[*]} failed (exit $sync_rc)"' in bootstrap
     snippet = bootstrap[bootstrap.index("UV_SYNC_ARGS="):].split("log ", 1)[0]
     env = {"PATH": os.environ["PATH"]}
@@ -739,7 +739,8 @@ def test_multi_box_readiness_is_concurrent(tmp_path, monkeypatch):
     assert max_active == 2
 
 
-def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stale_lock", [False, True])
+def test_unready_host_replacement_depends_on_failure(tmp_path, monkeypatch, stale_lock):
     monkeypatch.setattr("devops.vast.provision.remote_ref_sha", lambda *a, **kw: "a" * 40)
     created = []
     destroyed = []
@@ -783,14 +784,29 @@ def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
         QUARANTINE_PATH=tmp_path / "quarantine.json",
     )
 
-    def ready_only_second(host, port, identity, cfg, log, **kwargs):
-        return host == "host-202"
+    run = subprocess.run
+
+    def ssh(command, **kwargs):
+        if command[0] != "ssh":
+            return run(command, **kwargs)
+        if command[-1] == "cat /root/.vast_bootstrap_failed":
+            reason = "LOCK_MISMATCH: stale lock" if stale_lock else "uv sync stalled"
+            return SimpleNamespace(returncode=0, stdout=reason)
+        failed = command[-1] == "test -f /root/.vast_bootstrap_failed"
+        return SimpleNamespace(returncode=int(failed and "root@host-202" in command))
 
     monkeypatch.setattr("devops.vast.vast_client.VastClient", FakeClient)
     monkeypatch.setattr("devops.vast.provision.check_local_ssh", lambda cfg: None)
-    monkeypatch.setattr("devops.vast.provision.wait_for_ready_ssh", ready_only_second)
+    monkeypatch.setattr("devops.vast.provision.subprocess.run", ssh)
     monkeypatch.setattr("devops.vast.terminals.write_ssh_config", lambda *args: None)
 
+    if stale_lock:
+        assert cmd_up(_up_args(count=1), cfg) == 1
+        assert created == [(1, 201)]
+        assert destroyed == [201]
+        assert not load_state(cfg)["instances"]
+        assert active_exclusions(cfg) == (set(), set())
+        return
     assert cmd_up(_up_args(count=1), cfg) == 0
     assert created == [(1, 201), (2, 202)]
     assert destroyed == [201]

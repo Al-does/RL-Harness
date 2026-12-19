@@ -189,6 +189,9 @@ Bootstrap runs `uv sync --locked --group jax-cuda` in the experiment repo (logge
 `/root/uv_sync.log`). The group list comes from `UV_SYNC_GROUPS` in
 `config.py`, forwarded as `VAST_UV_SYNC_GROUPS`. Bootstrap runs the harness's
 compiled GPU probe with the synced interpreter before marking the box ready.
+If the experiment lock disagrees with the harness revision, provisioning
+tears down failed instances and stops renting replacements. Update both
+revisions together before retrying.
 
 The experiment repo must define every listed group: a missing group fails the
 sync and therefore bootstrap. To launch a ref that predates `jax-cuda`, add

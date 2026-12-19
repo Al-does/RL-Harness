@@ -143,7 +143,7 @@ for group in "${UV_GROUPS[@]}"; do
 done
 log "uv sync ${UV_SYNC_ARGS[*]} in $EXPERIMENT_DIR (timeout=${SYNC_TIMEOUT}s stall=${STALL_S}s)"
 cd "$EXPERIMENT_DIR" || fail "cannot cd $EXPERIMENT_DIR"
-uv sync "${UV_SYNC_ARGS[@]}" > >(tee -a "$UV_LOG") 2>&1 &
+uv sync "${UV_SYNC_ARGS[@]}" > "$UV_LOG" 2>&1 &
 UV_PID=$!
 START_TS=$(date +%s)
 LAST_SIZE=0
@@ -169,7 +169,11 @@ while kill -0 "$UV_PID" 2>/dev/null; do
 done
 wait "$UV_PID"
 sync_rc=$?
+cat "$UV_LOG"
 if [ "$sync_rc" -ne 0 ]; then
+    if grep -Eq 'lockfile .*needs to be updated|Unable to find lockfile|Group .+ is not defined' "$UV_LOG"; then
+        fail "LOCK_MISMATCH: check the experiment lock, dependency groups and harness revision"
+    fi
     fail "uv sync ${UV_SYNC_ARGS[*]} failed (exit $sync_rc)"
 fi
 
