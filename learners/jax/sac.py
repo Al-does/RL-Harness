@@ -28,8 +28,8 @@ class SACConfig:
     """Collect num_envs rows then sample batch_size rows per gradient step.
 
     replay_capacity counts rows of num_steps transitions (episodes or windows).
-    Sampling starts after the first collection
-    and is uniform with replacement. The replayed / collected transition ratio
+    Sampling starts after the first collection and is uniform with replacement.
+    The replayed / collected transition ratio
     is gradient_steps * batch_size / num_envs.
 
     alpha is fixed unless target_entropy (in nats) is supplied, in which case
@@ -227,12 +227,15 @@ def _successors(batch: SACWindow, decisions: History) -> tuple[History, jax.Arra
     positions = times + (ids - ids[:, :1])
     rows = jnp.arange(batch_size)[:, None]
 
-    def interleave(current, following):
-        slots = jnp.zeros((batch_size, 2 * steps, *current.shape[2:]), current.dtype)
+    def interleave(current, following, padding):
+        shape = (batch_size, 2 * steps, *current.shape[2:])
+        slots = jnp.full(shape, padding, current.dtype)
         slots = slots.at[rows, positions].set(current)
         return slots.at[rows, positions + 1].set(following)
 
-    sequence = History(interleave(batch.obs, batch.next_obs), interleave(ids, ids))
+    sequence = History(
+        interleave(batch.obs, batch.next_obs, 0), interleave(ids, ids, -1)
+    )
     return _append(batch.history, sequence), prefix + positions + 1
 
 

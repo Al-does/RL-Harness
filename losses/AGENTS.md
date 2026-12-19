@@ -35,8 +35,10 @@ The likelihood ratio uses the sampling distribution. Pass separate
 `losses.jax.sac` computes exact categorical expectations. Use unscaled Q
 values for `actor_loss` and `critic_targets`. Only `critic_loss` compares
 network outputs with targets multiplied by `q_scale`. Shift successor values
-after encoding the entire causal history. Include the pre-reset observation
-when bootstrapping truncations.
+after encoding the entire causal history. For streaming windows, supply
+`successor_indices` and a per-transition `bootstrap` mask to `critic_targets`.
+Include the pre-reset observation in the ending episode's history when
+bootstrapping truncations. Use only action rows for regression and entropy.
 
 Pass `auxiliary=(head,)` to `make_sac` to train a head and actor jointly on
 replayed decisions. Targets receive `obs`, `action`, `reward`, `valid` and
