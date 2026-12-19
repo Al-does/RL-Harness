@@ -484,6 +484,8 @@ def make_sac(
             alpha_opt=alpha_opt,
         ), metrics
 
+    # Reuse the validation trace when the runner stages its update scan.
+    @jax.jit(inline=True)
     def update(state, _=None):
         rollout = None
         if streaming:
