@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from numbers import Integral
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 import jax
@@ -100,6 +101,7 @@ def run_jax(
         if boundary <= final_update:
             schedule.setdefault(boundary, []).append(threshold)
 
+    start = perf_counter()
     state = init(jax.random.key(seed))
     updates = 0
     checkpoints = []
@@ -132,15 +134,26 @@ def run_jax(
     if updates < final_update:
         chunk = _make_chunk(update, state, chunk_size)
 
+    first_chunk = None
+    subsequent_seconds = 0.0
+    subsequent_steps = 0
+    checkpoint_seconds = 0.0
     for boundary, crossed in sorted(schedule.items()):
         if context.resume_from is not None and boundary <= updates:
             continue
         while updates < boundary:
             count = min(chunk_size, boundary - updates)
+            chunk_start = perf_counter()
             state, metrics = chunk(state, count)
             metrics = jax.device_get(metrics)
             if not metrics:
                 jax.block_until_ready(state)
+            elapsed = perf_counter() - chunk_start
+            if first_chunk is None:
+                first_chunk = {"seconds": elapsed, "env_steps": count * batch}
+            else:
+                subsequent_seconds += elapsed
+                subsequent_steps += count * batch
             for index in range(count):
                 updates += 1
                 record_result(
@@ -155,6 +168,7 @@ def run_jax(
                     },
                 )
         path = artifacts.checkpoints_dir / f"step_{updates * batch:012d}"
+        checkpoint_start = perf_counter()
         save_checkpoint(
             path,
             state,
@@ -166,6 +180,18 @@ def run_jax(
             metadata=metadata,
         )
         checkpoints.append(path)
+        checkpoint_seconds += perf_counter() - checkpoint_start
 
-    update_run_manifest(context, env_steps=updates * batch, updates=updates)
+    update_run_manifest(
+        context,
+        env_steps=updates * batch,
+        updates=updates,
+        jax_timing={
+            "runner_seconds": perf_counter() - start,
+            "first_chunk_including_compile": first_chunk,
+            "subsequent_chunk_seconds": subsequent_seconds,
+            "subsequent_env_steps": subsequent_steps,
+            "checkpoint_seconds": checkpoint_seconds,
+        },
+    )
     return JaxRunResult(state, updates * batch, updates, tuple(checkpoints))

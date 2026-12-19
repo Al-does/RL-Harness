@@ -45,6 +45,14 @@ private fields such as `_s`, `_filter`, or `_obs_token`.
 
 ## Artifact boundary
 
+For JAX runs, read the resolved metadata with
+`harness.jax_checkpoints.read_checkpoint_metadata(path)`. Rebuild the model
+template from the recipe and call `load_model_snapshot(path, template)`
+inside `jax.default_device(jax.devices("cpu")[0])` for CPU analysis.
+The model projection needs only `metadata.json` and `model.bin`. Use the
+full checkpoint for training recovery. Historical RLlib studies use the
+legacy extra and their existing readers.
+
 Analysis should consume a small generic run/artifact interface exposing:
 
 - manifest and resolved trial config;
@@ -60,8 +68,8 @@ format.
 
 Add a generic analysis helper only when its inputs and outputs can be described
 without a named task. Keep complete report workflows, task thresholds, target
-semantics, and figure composition in the experiment layer. Checkpoint helpers
-must use public RLlib/Tune APIs and the current run/artifact contract; do not
+semantics, and figure composition in the experiment layer. Legacy checkpoint helpers
+must use public RLlib/Tune APIs and the current run/artifact contract. Do not
 add compatibility reconstruction for obsolete experiment schemas.
 
 Analysis-time CPU/NumPy conversion is acceptable where the computation is
