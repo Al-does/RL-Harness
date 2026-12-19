@@ -45,9 +45,15 @@ Check every shortlisted candidate against all six failure modes:
    - Compute the null space of the 1-step reward / emission map (e.g.,
      directions such as \(\delta \propto (1, 0, -1)\) that contribute zero to
      1-step next-token reward regardless of parameter values).
-   - Inspect plan-relevant alpha-vector dimensionality and drop-one regret.
-   - If `brief.md` requires a coordinate to be reward-relevant and it lies in
-     the null space, issue a `BLOCK` — parameter tuning alone cannot fix it.
+   - Inspect plan-relevant alpha-vector dimensionality and horizon-\(H\)
+     drop-one regret, because in controlled or planning POMDPs multi-step
+     dynamics can make a 1-step-null coordinate determine which action earns
+     more reward over horizon \(H\).
+   - If `brief.md` requires a coordinate to be reward-relevant and it remains
+     unforced across the full training horizon \(H\) (e.g., passive 1-step
+     emission-null directions or zero drop-one regret / outside the
+     plan-relevant alpha-vector span), issue a `BLOCK` — parameter tuning
+     alone cannot fix it.
 
 5. **Lumpability & bisimulation residuals**
    - Verify exact controlled lumpability / quotient residuals (and component
