@@ -847,15 +847,16 @@ def evaluate_baselines(
             use_det_pbvi = False
 
         # Never raise the certified FIB/QMDP upper bound above min(fib_ub, qmdp_ub),
-        # and use a conservative lower bound (deterministic floor or 95% MC lower bound).
+        # and guarantee bayes_lb <= bayes_val <= bayes_ub in all branches.
         bayes_ub = min(fib_ub, qmdp_ub)
-        mc_lb = mc_val - 1.96 * mc_se
-        bayes_lb = min(max(det_floor, mc_lb), bayes_ub)
         if use_det_pbvi and det_lb is not None:
-            bayes_val = min(max(det_floor, det_lb), bayes_ub)
+            bayes_lb = min(det_floor, bayes_ub)
+            bayes_val = bayes_lb
             bayes_se = 0.0
         else:
-            bayes_val = min(max(det_floor, mc_val), bayes_ub)
+            mc_lb = mc_val - 1.96 * mc_se
+            bayes_lb = min(max(det_floor, mc_lb), bayes_ub)
+            bayes_val = max(bayes_lb, min(max(det_floor, mc_val), bayes_ub))
             bayes_se = mc_se
         bayes_method = "pbvi_fib_bracket"
 
