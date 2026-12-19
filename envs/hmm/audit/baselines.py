@@ -533,7 +533,14 @@ def _rollout_alpha_policy(
     action_counts = np.zeros(spec.n_actions, dtype=np.int64)
     sampled_beliefs: list[np.ndarray] = []
     sampled_horizons: list[int] = []
-    stride = max(1, (n_episodes * h) // max_belief_samples)
+    total_steps = n_episodes * h
+    if total_steps <= max_belief_samples:
+        sample_mask = np.ones(total_steps, dtype=bool)
+    else:
+        sample_rng = np.random.default_rng(seed + 104729)
+        chosen = sample_rng.choice(total_steps, size=max_belief_samples, replace=False)
+        sample_mask = np.zeros(total_steps, dtype=bool)
+        sample_mask[chosen] = True
     step_counter = 0
 
     for ep in range(n_episodes):
@@ -553,7 +560,7 @@ def _rollout_alpha_policy(
             a = int(step_actions[idx])
             action_counts[a] += 1
             ep_total += float(np.dot(b, r_mat[:, a]))
-            if step_counter % stride == 0 and len(sampled_beliefs) < max_belief_samples:
+            if sample_mask[step_counter]:
                 sampled_beliefs.append(b.copy())
                 sampled_horizons.append(rem_idx)
             step_counter += 1
