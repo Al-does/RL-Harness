@@ -521,7 +521,7 @@ def _rollout_alpha_policy(
     seed: int,
     max_belief_samples: int = 2048,
     alpha_schedule: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
-) -> tuple[float, float, np.ndarray, np.ndarray]:
+) -> tuple[float, float, np.ndarray, np.ndarray, np.ndarray]:
     """Rao-Blackwellized Monte Carlo rollout of an alpha-vector belief policy."""
     rng = np.random.default_rng(seed)
     h = spec.episode_length
@@ -532,6 +532,7 @@ def _rollout_alpha_policy(
     ep_returns = np.empty(n_episodes, dtype=np.float64)
     action_counts = np.zeros(spec.n_actions, dtype=np.int64)
     sampled_beliefs: list[np.ndarray] = []
+    sampled_horizons: list[int] = []
     stride = max(1, (n_episodes * h) // max_belief_samples)
     step_counter = 0
 
@@ -543,8 +544,9 @@ def _rollout_alpha_policy(
             b = spec.initial_distribution.copy()
         ep_total = 0.0
         for t in range(h):
+            rem_idx = h - 1 - t
             if alpha_schedule is not None:
-                step_alphas, step_actions = alpha_schedule[h - 1 - t]
+                step_alphas, step_actions = alpha_schedule[rem_idx]
             else:
                 step_alphas, step_actions = alphas, alpha_actions
             idx = int(np.argmax(step_alphas @ b))
@@ -553,6 +555,7 @@ def _rollout_alpha_policy(
             ep_total += float(np.dot(b, r_mat[:, a]))
             if step_counter % stride == 0 and len(sampled_beliefs) < max_belief_samples:
                 sampled_beliefs.append(b.copy())
+                sampled_horizons.append(rem_idx)
             step_counter += 1
             if t + 1 < h:
                 next_vecs = np.einsum("s,osj->oj", b, kernels[a])
@@ -573,7 +576,12 @@ def _rollout_alpha_policy(
         if sampled_beliefs
         else spec.initial_distribution[None, :].copy()
     )
-    return mean_val, se, action_freqs, belief_arr
+    horizon_arr = (
+        np.asarray(sampled_horizons, dtype=np.int64)
+        if sampled_horizons
+        else np.array([h - 1], dtype=np.int64)
+    )
+    return mean_val, se, action_freqs, belief_arr, horizon_arr
 
 
 def _exact_passive_bayes_small_horizon(
@@ -637,6 +645,8 @@ class BaselinesReport:
     alpha_vectors: np.ndarray
     alpha_actions: np.ndarray
     sampled_beliefs: np.ndarray
+    alpha_schedule: tuple[tuple[np.ndarray, np.ndarray], ...] | None = None
+    sampled_belief_horizons: np.ndarray | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -711,6 +721,9 @@ def evaluate_baselines(
     suffix_vals: dict[int, float] = {}
     suffix_methods: dict[int, str] = {}
 
+    selected_schedule: tuple[tuple[np.ndarray, np.ndarray], ...] | None = None
+    sampled_horizons: np.ndarray | None = None
+
     if not spec.is_controlled:
         for k in ks:
             if spec.n_tokens**min(k, h) <= max_exact_suffix_states:
@@ -741,7 +754,7 @@ def evaluate_baselines(
             bayes_method = "exact"
             action_freqs = np.zeros(spec.n_actions, dtype=np.float64)
             action_freqs[best_const_a] = 1.0
-            _, _, _, sampled_beliefs = _rollout_alpha_policy(
+            _, _, _, sampled_beliefs, _ = _rollout_alpha_policy(
                 spec,
                 kernels,
                 alphas,
@@ -755,7 +768,7 @@ def evaluate_baselines(
             bayes_ub = bayes_val
             bayes_se = 0.0
             bayes_method = "exact"
-            _, _, _, sampled_beliefs = _rollout_alpha_policy(
+            _, _, _, sampled_beliefs, _ = _rollout_alpha_policy(
                 spec,
                 kernels,
                 alphas,
@@ -764,13 +777,15 @@ def evaluate_baselines(
                 seed=seed,
             )
         else:
-            bayes_val, bayes_se, action_freqs, sampled_beliefs = _rollout_alpha_policy(
-                spec,
-                kernels,
-                alphas,
-                alpha_actions,
-                n_episodes=n_episodes,
-                seed=seed,
+            bayes_val, bayes_se, action_freqs, sampled_beliefs, _ = (
+                _rollout_alpha_policy(
+                    spec,
+                    kernels,
+                    alphas,
+                    alpha_actions,
+                    n_episodes=n_episodes,
+                    seed=seed,
+                )
             )
             # Ensure Bayes >= best exact suffix value up to numerical noise
             max_exact_suffix = max(
@@ -801,17 +816,19 @@ def evaluate_baselines(
         )
 
         # Evaluate PBVI policy (exact non-stationary tree when full horizon) and FIB-greedy policy
-        pbvi_mc, pbvi_se, pbvi_freqs, pbvi_beliefs_arr = _rollout_alpha_policy(
-            spec,
-            kernels,
-            pbvi_alphas,
-            pbvi_actions,
-            n_episodes=n_episodes,
-            seed=seed,
-            alpha_schedule=pbvi_schedule if is_full_horizon else None,
+        pbvi_mc, pbvi_se, pbvi_freqs, pbvi_beliefs_arr, pbvi_horizons_arr = (
+            _rollout_alpha_policy(
+                spec,
+                kernels,
+                pbvi_alphas,
+                pbvi_actions,
+                n_episodes=n_episodes,
+                seed=seed,
+                alpha_schedule=pbvi_schedule if is_full_horizon else None,
+            )
         )
         fib_actions = np.arange(spec.n_actions, dtype=np.int64)
-        fib_mc, fib_se, fib_freqs, fib_beliefs_arr = _rollout_alpha_policy(
+        fib_mc, fib_se, fib_freqs, fib_beliefs_arr, _ = _rollout_alpha_policy(
             spec,
             kernels,
             fib_alpha,
@@ -838,6 +855,9 @@ def evaluate_baselines(
             action_freqs = pbvi_freqs
             sampled_beliefs = pbvi_beliefs_arr
             use_det_pbvi = det_lb is not None
+            if is_full_horizon:
+                selected_schedule = tuple(pbvi_schedule)
+                sampled_horizons = pbvi_horizons_arr
         else:
             alphas = fib_alpha
             alpha_actions = fib_actions
@@ -920,4 +940,6 @@ def evaluate_baselines(
         alpha_vectors=alphas,
         alpha_actions=alpha_actions,
         sampled_beliefs=sampled_beliefs,
+        alpha_schedule=selected_schedule,
+        sampled_belief_horizons=sampled_horizons,
     )

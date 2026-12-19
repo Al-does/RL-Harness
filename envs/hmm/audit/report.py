@@ -211,6 +211,8 @@ def audit_environment(
             perturbation_deltas=perturbation_deltas,
             support_floor=support_floor,
             softmax_temperature=softmax_temperature,
+            alpha_schedule=baselines.alpha_schedule,
+            belief_horizons=baselines.sampled_belief_horizons,
         )
         if compute_steering
         else None

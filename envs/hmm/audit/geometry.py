@@ -377,6 +377,8 @@ def analyze_steering(
     perturbation_deltas: Sequence[float] = (0.01, 0.05, 0.1),
     support_floor: float = 0.05,
     softmax_temperature: float | None = None,
+    alpha_schedule: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
+    belief_horizons: np.ndarray | None = None,
 ) -> SteeringReport:
     """Compute action-boundary margin sensitivity and counterfactual support yield."""
     b_arr = np.asarray(beliefs, dtype=np.float64)
@@ -386,25 +388,33 @@ def analyze_steering(
     n_actions = spec.n_actions
     n_states = spec.n_states
 
-    # Group alpha vectors by action
-    alphas_by_action: list[np.ndarray] = []
-    for a in range(n_actions):
-        mask = alpha_actions == a
-        if np.any(mask):
-            alphas_by_action.append(alpha_vectors[mask])
-        else:
-            alphas_by_action.append(np.empty((0, n_states), dtype=np.float64))
-
     q_vals = np.full((n_beliefs, n_actions), -float("inf"), dtype=np.float64)
     active_vecs = np.zeros((n_beliefs, n_actions, n_states), dtype=np.float64)
-    for a in range(n_actions):
-        vecs = alphas_by_action[a]
-        if vecs.shape[0] == 0:
-            continue
-        scores = b_arr @ vecs.T  # (N, K_a)
-        best_idx = np.argmax(scores, axis=1)
-        q_vals[:, a] = scores[np.arange(n_beliefs), best_idx]
-        active_vecs[:, a, :] = vecs[best_idx]
+
+    def _fill_q_for_indices(
+        row_idx: np.ndarray,
+        step_alphas: np.ndarray,
+        step_actions: np.ndarray,
+    ) -> None:
+        sub_b = b_arr[row_idx]
+        for a in range(n_actions):
+            mask = step_actions == a
+            if not np.any(mask):
+                continue
+            vecs = step_alphas[mask]
+            scores = sub_b @ vecs.T  # (n_sub, K_a)
+            best_idx = np.argmax(scores, axis=1)
+            q_vals[row_idx, a] = scores[np.arange(row_idx.size), best_idx]
+            active_vecs[row_idx, a, :] = vecs[best_idx]
+
+    if alpha_schedule is not None and belief_horizons is not None:
+        h_arr = np.asarray(belief_horizons, dtype=np.int64)
+        for h_idx in np.unique(h_arr):
+            rows = np.flatnonzero(h_arr == h_idx)
+            step_alphas, step_actions = alpha_schedule[int(h_idx)]
+            _fill_q_for_indices(rows, step_alphas, step_actions)
+    else:
+        _fill_q_for_indices(np.arange(n_beliefs), alpha_vectors, alpha_actions)
 
     # Tangent projection matrix P_T = I - (1/S) 1 1^T
     p_t = np.eye(n_states, dtype=np.float64) - np.full(
