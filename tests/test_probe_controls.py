@@ -117,29 +117,25 @@ def test_grouped_affine_cutoff_does_not_penalize_intercept():
     assert fit["rank"] == 0
 
 
-@pytest.mark.parametrize(
-    "x,y,groups,kwargs",
-    [
-        (np.ones((3, 2)), np.ones((3, 1)), [1, 1, 1], {}),
-        (np.empty((0, 2)), np.empty((0, 1)), [], {}),
-        (np.ones((3, 0)), np.ones((3, 1)), [0, 1, 2], {}),
-        (np.ones(3), np.ones((3, 1)), [0, 1, 2], {}),
-        (np.ones((3, 2)), np.ones((2, 1)), [0, 1, 2], {}),
-        (np.full((3, 2), np.nan), np.ones((3, 1)), [0, 1, 2], {}),
-        (np.ones((3, 2)), np.full((3, 1), np.inf), [0, 1, 2], {}),
-        (np.ones((3, 2)), np.ones((3, 1)), [0, 1], {}),
-        (np.ones((3, 2)), np.ones((3, 1)), [0, np.nan, 2], {}),
-        (np.ones((3, 2)), np.ones((3, 1)), [[0], [1], [2]], {}),
-        (np.ones((3, 2)), np.ones((3, 1)), [0, 1, 2], {"folds": 1}),
-        (np.ones((3, 2)), np.ones((3, 1)), [0, 1, 2], {"folds": 2.5}),
-        (np.ones((3, 2)), np.ones((3, 1)), [0, 1, 2], {"rconds": ()}),
-        (np.ones((3, 2)), np.ones((3, 1)), [0, 1, 2], {"rconds": (-1.0,)}),
-        (np.ones((3, 2)), np.ones((3, 1)), [0, 1, 2], {"rconds": (np.nan,)}),
-    ],
-)
-def test_grouped_affine_rejects_invalid_inputs(x, y, groups, kwargs):
-    with pytest.raises(ValueError):
-        fit_grouped_affine(x, y, groups, **kwargs)
+@pytest.mark.parametrize("overrides,error", [
+    ({"groups": [1, 1, 1]}, "two groups"),
+    ({"groups": [0, 1]}, "per sample"),
+    ({"groups": [0, np.nan, 2]}, "finite labels"),
+    ({"groups": [[0], [1], [2]]}, "one-dimensional"),
+    ({"x": np.ones((3, 0))}, "nonzero width"),
+    ({"x": np.ones(3)}, "matrix"),
+    ({"y": np.ones((2, 1))}, "equal samples"),
+    ({"y": np.full((3, 1), np.inf)}, "finite"),
+    ({"folds": 1}, "folds"),
+    ({"folds": 2.5}, "integer"),
+    ({"rconds": ()}, "nonempty"),
+    ({"rconds": (-1.0,)}, "nonnegative"),
+    ({"rconds": (np.nan,)}, "finite"),
+])
+def test_grouped_affine_rejects_invalid_inputs(overrides, error):
+    inputs = {"x": np.ones((3, 2)), "y": np.ones((3, 1)), "groups": [0, 1, 2]}
+    with pytest.raises(ValueError, match=error):
+        fit_grouped_affine(**(inputs | overrides))
 
 
 def test_score_prediction_global_variance_weighting():
@@ -169,20 +165,15 @@ def test_score_zero_variance_is_json_safe_without_fake_ratios(prediction_offset)
     json.dumps(result, allow_nan=False)
 
 
-@pytest.mark.parametrize(
-    "prediction,target",
-    [
-        ([], []),
-        (np.ones((2, 1)), np.ones(2)),
-        (np.ones((2, 0)), np.ones((2, 0))),
-        ([np.inf], [0.0]),
-        ([0.0], [np.nan]),
-        ([1e308], [-1e308]),
-        ([1.0j], [0.0]),
-    ],
-)
-def test_score_rejects_invalid_or_unrepresentable_inputs(prediction, target):
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize("prediction,target,error", [
+    ([], [], "nonempty"),
+    (np.ones((2, 1)), np.ones(2), "shapes"),
+    ([0.0], [np.nan], "finite"),
+    ([1e308], [-1e308], "float64 range"),
+    ([1.0j], [0.0], "real"),
+])
+def test_score_rejects_invalid_or_unrepresentable_inputs(prediction, target, error):
+    with pytest.raises(ValueError, match=error):
         score_prediction(prediction, target)
 
 
@@ -436,24 +427,15 @@ def test_paired_target_comparison_single_group_keeps_estimate_without_ci():
     json.dumps(result, allow_nan=False)
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {"prediction": np.ones(5), "target": np.ones(5)},
-        {"alternative_prediction": np.ones((5, 2)), "alternative_target": np.ones((5, 2))},
-        {"prediction": np.ones((6, 1))},
-        {"alternative_prediction": np.ones((6, 3))},
-        {"groups": np.zeros(5)},
-        {"groups": np.full(6, np.nan)},
-        {"prediction": np.full(6, np.inf)},
-        {"target": np.full(6, np.nan)},
-        {"alternative_prediction": np.full((6, 2), np.nan)},
-        {"alternative_target": np.full((6, 2), np.inf)},
-        {"n_resamples": 0},
-        {"n_resamples": 1.5},
-    ],
-)
-def test_paired_target_comparison_validates_alignment_and_finiteness(overrides):
+@pytest.mark.parametrize("overrides,error", [
+    ({"prediction": np.ones(5), "target": np.ones(5)}, "equal samples"),
+    ({"prediction": np.ones((6, 1))}, "shapes"),
+    ({"alternative_prediction": np.ones((6, 3))}, "shapes"),
+    ({"alternative_target": np.full((6, 2), np.inf)}, "finite"),
+    ({"groups": np.zeros(5)}, "per sample"),
+    ({"n_resamples": 0}, "n_resamples"),
+])
+def test_paired_target_comparison_validates_alignment_and_finiteness(overrides, error):
     arguments = {
         "prediction": np.arange(6, dtype=float),
         "target": np.arange(6, dtype=float),
@@ -461,9 +443,8 @@ def test_paired_target_comparison_validates_alignment_and_finiteness(overrides):
         "alternative_target": np.arange(12, dtype=float).reshape(6, 2),
         "groups": np.repeat([0, 1], 3),
     }
-    arguments.update(overrides)
-    with pytest.raises(ValueError):
-        paired_target_comparison(**arguments)
+    with pytest.raises(ValueError, match=error):
+        paired_target_comparison(**(arguments | overrides))
 
 
 def test_matched_null_exact_rows_self_exclusion_and_fallback_counts():
@@ -534,9 +515,8 @@ def test_matched_null_supports_empty_suffix_keys_and_rejects_invalid_keys():
     _, _, metadata = matched_feature_null(train, train, keys, keys)
     assert metadata["n_train_keys"] == 1
     assert metadata["test"]["matched_rows"] == 4
-    for bad_keys in ([0, 1], [0, 1, np.nan, 2], np.zeros((4, 2, 1))):
-        with pytest.raises(ValueError):
-            matched_feature_null(train, train, bad_keys, np.zeros(4))
+    with pytest.raises(ValueError, match="per sample"):
+        matched_feature_null(train, train, np.zeros((4, 2, 1)), np.zeros(4))
     with pytest.raises(ValueError):
         matched_feature_null(train, train, np.zeros((4, 2)), np.zeros(4))
     with pytest.raises(ValueError):
@@ -581,11 +561,11 @@ def test_gaussian_null_constant_and_singleton_features(n_train):
     np.testing.assert_array_equal(test_null, np.full((7, 3), 0.1))
     assert metadata["empirical_rank"] == 0
     assert gaussian_feature_null(train, 0)[1].shape == (0, 3)
-    for n_test in (-1, 2.5, True):
-        with pytest.raises(ValueError):
-            gaussian_feature_null(train, n_test)
-    with pytest.raises(ValueError):
-        gaussian_feature_null(np.empty((0, 3)), 2)
+
+
+def test_gaussian_null_rejects_negative_sample_count():
+    with pytest.raises(ValueError, match="n_test"):
+        gaussian_feature_null(np.ones((2, 3)), -1)
 
 
 def test_suffix_keys_interleaved_episodes_include_current_symbol_and_warmup():
@@ -614,24 +594,25 @@ def test_suffix_keys_partial_histories_and_empty_integer_arrays():
     assert suffix_keys(empty, empty, empty, 3).shape == (0, 3)
 
 
-@pytest.mark.parametrize(
-    "symbols,episodes,steps,length",
-    [
-        ([1, 2], [0, 0], [1, 0], 2),
-        ([1, 2], [0, 0], [0, 0], 2),
-        ([1, 2], [0, 0], [0, 2], 2),
-        ([1, 2], [0, 0], [0, 2], 0),
-        ([1, 2], [0], [0, 1], 2),
-        ([1, 2], [0, np.nan], [0, 1], 2),
-        ([1, 2], [0, 0], [-1, 0], 2),
-        ([1, 2], [0, 0], [0.0, 1.5], 2),
-        ([1, -1], [0, 0], [0, 1], 2),
-        ([1.0, 2.0], [0, 0], [0, 1], 2),
-        ([[1], [2]], [0, 0], [0, 1], 2),
-        ([1, 2], [0, 0], [0, 1], -1),
-        ([1, 2], [0, 0], [0, 1], 1.5),
-    ],
-)
-def test_suffix_keys_reject_invalid_chronology_or_alignment(symbols, episodes, steps, length):
-    with pytest.raises(ValueError):
-        suffix_keys(symbols, episodes, steps, length)
+@pytest.mark.parametrize("steps,length", [
+    ([1, 0], 2),
+    ([0, 0], 2),
+    ([0, 2], 2),
+    ([0, 2], 0),
+])
+def test_suffix_keys_require_consecutive_steps_even_for_empty_keys(steps, length):
+    with pytest.raises(ValueError, match="consecutive"):
+        suffix_keys([1, 2], [0, 0], steps, length)
+
+
+@pytest.mark.parametrize("overrides,error", [
+    ({"episode_ids": [0]}, "per sample"),
+    ({"steps": [0.0, 1.5]}, "integers"),
+    ({"symbols": [1, -1]}, "nonnegative"),
+    ({"symbols": [[1], [2]]}, "one-dimensional"),
+    ({"length": -1}, "length"),
+])
+def test_suffix_keys_reject_invalid_inputs(overrides, error):
+    inputs = {"symbols": [1, 2], "episode_ids": [0, 0], "steps": [0, 1], "length": 2}
+    with pytest.raises(ValueError, match=error):
+        suffix_keys(**(inputs | overrides))

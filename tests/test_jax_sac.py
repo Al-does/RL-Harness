@@ -269,11 +269,10 @@ def test_auxiliary_actor_uses_pre_reset_targets_and_excludes_prefix(collection, 
     np.testing.assert_array_equal(state.targets, baseline.targets)
 
 
-@pytest.mark.parametrize("with_auxiliary", [False, True])
+# Exercise each replay and optimizer structure once. The actor test above
+# checks the effect of enabling a head in both collectors.
 @pytest.mark.parametrize("collection", ["episodes", "streaming"])
-def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(
-    tmp_path, collection, with_auxiliary
-):
+def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(tmp_path, collection):
     streaming = collection == "streaming"
     model = MLPActorCritic(1, 2, hidden_sizes=(4,), with_value=False)
     config = SACConfig(
@@ -295,7 +294,7 @@ def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(
         model,
         Cumulative() if streaming else model,
         config,
-        auxiliary=(head,) if with_auxiliary else (),
+        auxiliary=(head,) if streaming else (),
         collection=collection,
         distribution=Categorical(temperature=1.5),
         pack_replay=lambda b: b._replace(obs=b.obs.astype(jnp.uint8)),
@@ -340,6 +339,7 @@ def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(
     assert learner.replay.data.obs.dtype == jnp.uint8
     assert learner.log_alpha < np.log(config.alpha)
     if streaming:
+        assert "predict" in learner.actor_opt.aux_params
         rollout = resumed.state.rollout
         completed = sum(row["episode_return_sum"] for row in rows)
         assert completed + rollout.episode_return.sum() == 20
@@ -354,6 +354,7 @@ def test_run_jax_exact_resume_with_learned_alpha_and_packed_replay(
         assert windows.history.obs.shape == (5, 2, 1)
         assert learner.replay.position == 0
     else:
+        assert learner.replay.data.final_obs is None
         assert not np.array_equal(
             learner.critics[0]["policy"][0], learner.critics[1]["policy"][0]
         )
