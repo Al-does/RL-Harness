@@ -452,10 +452,11 @@ def _run_pbvi(
     belief_points: np.ndarray,
     *,
     max_iters: int,
-) -> tuple[np.ndarray, np.ndarray, bool]:
+) -> tuple[np.ndarray, np.ndarray, bool, list[tuple[np.ndarray, np.ndarray]]]:
     """Run finite-horizon Point-Based Value Iteration.
 
-    Returns ``(alpha_vectors, alpha_actions, is_full_horizon)``.
+    Returns ``(alpha_vectors, alpha_actions, is_full_horizon, schedule)``, where
+    ``schedule[d - 1]`` holds ``(alphas, actions)`` for remaining horizon ``d``.
     """
     n_iters = min(spec.episode_length, max_iters)
     is_full_horizon = n_iters == spec.episode_length
@@ -466,6 +467,7 @@ def _run_pbvi(
 
     alphas = np.zeros((1, n_states), dtype=np.float64)
     actions = np.zeros(1, dtype=np.int64)
+    schedule: list[tuple[np.ndarray, np.ndarray]] = []
 
     for _ in range(n_iters):
         # g[a, o, k, s] = sum_{s'} K[a, o, s, s'] * alphas[k, s']
@@ -504,8 +506,9 @@ def _run_pbvi(
 
         alphas = np.stack(kept_alphas, axis=0)
         actions = np.asarray(kept_actions, dtype=np.int64)
+        schedule.append((alphas, actions))
 
-    return alphas, actions, is_full_horizon
+    return alphas, actions, is_full_horizon, schedule
 
 
 def _rollout_alpha_policy(
@@ -517,6 +520,7 @@ def _rollout_alpha_policy(
     n_episodes: int,
     seed: int,
     max_belief_samples: int = 2048,
+    alpha_schedule: Sequence[tuple[np.ndarray, np.ndarray]] | None = None,
 ) -> tuple[float, float, np.ndarray, np.ndarray]:
     """Rao-Blackwellized Monte Carlo rollout of an alpha-vector belief policy."""
     rng = np.random.default_rng(seed)
@@ -539,8 +543,12 @@ def _rollout_alpha_policy(
             b = spec.initial_distribution.copy()
         ep_total = 0.0
         for t in range(h):
-            idx = int(np.argmax(alphas @ b))
-            a = int(alpha_actions[idx])
+            if alpha_schedule is not None:
+                step_alphas, step_actions = alpha_schedule[h - 1 - t]
+            else:
+                step_alphas, step_actions = alphas, alpha_actions
+            idx = int(np.argmax(step_alphas @ b))
+            a = int(step_actions[idx])
             action_counts[a] += 1
             ep_total += float(np.dot(b, r_mat[:, a]))
             if step_counter % stride == 0 and len(sampled_beliefs) < max_belief_samples:
@@ -788,11 +796,11 @@ def evaluate_baselines(
         belief_points = _collect_reachable_beliefs(
             spec, kernels, fib_alpha, n_beliefs=pbvi_beliefs, seed=seed
         )
-        pbvi_alphas, pbvi_actions, is_full_horizon = _run_pbvi(
+        pbvi_alphas, pbvi_actions, is_full_horizon, pbvi_schedule = _run_pbvi(
             spec, kernels, belief_points, max_iters=pbvi_max_iters
         )
 
-        # Evaluate PBVI policy and FIB-greedy policy on exact horizon H; keep the tighter lower bound
+        # Evaluate PBVI policy (exact non-stationary tree when full horizon) and FIB-greedy policy
         pbvi_mc, pbvi_se, pbvi_freqs, pbvi_beliefs_arr = _rollout_alpha_policy(
             spec,
             kernels,
@@ -800,6 +808,7 @@ def evaluate_baselines(
             pbvi_actions,
             n_episodes=n_episodes,
             seed=seed,
+            alpha_schedule=pbvi_schedule if is_full_horizon else None,
         )
         fib_actions = np.arange(spec.n_actions, dtype=np.int64)
         fib_mc, fib_se, fib_freqs, fib_beliefs_arr = _rollout_alpha_policy(
@@ -811,37 +820,43 @@ def evaluate_baselines(
             seed=seed + 17,
         )
 
-        if pbvi_mc >= fib_mc:
-            alphas = pbvi_alphas
-            alpha_actions = pbvi_actions
-            mc_val, mc_se = pbvi_mc, pbvi_se
-            action_freqs = pbvi_freqs
-            sampled_beliefs = pbvi_beliefs_arr
-        else:
-            alphas = fib_alpha
-            alpha_actions = fib_actions
-            mc_val, mc_se = fib_mc, fib_se
-            action_freqs = fib_freqs
-            sampled_beliefs = fib_beliefs_arr
-
-        # If PBVI ran for the exact full horizon, its t=0 value is an exact deterministic lower bound
+        det_floor = max(best_const_val, max(suffix_vals.values()))
+        det_lb: float | None = None
         if is_full_horizon:
             has_reset_visible, init_vecs = _initial_token_vectors(spec)
             if has_reset_visible:
                 det_lb = float(np.sum(np.max(init_vecs @ pbvi_alphas.T, axis=1))) / h
             else:
                 det_lb = float(np.max(spec.initial_distribution @ pbvi_alphas.T)) / h
-            bayes_lb = max(det_lb, best_const_val, max(suffix_vals.values()))
-            bayes_val = max(bayes_lb, mc_val)
-            bayes_se = 0.0 if det_lb >= mc_val else mc_se
-        else:
-            bayes_lb = max(mc_val, best_const_val, max(suffix_vals.values()))
-            bayes_val = bayes_lb
-            bayes_se = mc_se
+            det_floor = max(det_floor, det_lb)
 
+        pbvi_score = det_lb if det_lb is not None else pbvi_mc
+        if pbvi_score >= fib_mc:
+            alphas = pbvi_alphas
+            alpha_actions = pbvi_actions
+            mc_val, mc_se = pbvi_mc, pbvi_se
+            action_freqs = pbvi_freqs
+            sampled_beliefs = pbvi_beliefs_arr
+            use_det_pbvi = det_lb is not None
+        else:
+            alphas = fib_alpha
+            alpha_actions = fib_actions
+            mc_val, mc_se = fib_mc, fib_se
+            action_freqs = fib_freqs
+            sampled_beliefs = fib_beliefs_arr
+            use_det_pbvi = False
+
+        # Never raise the certified FIB/QMDP upper bound above min(fib_ub, qmdp_ub),
+        # and use a conservative lower bound (deterministic floor or 95% MC lower bound).
         bayes_ub = min(fib_ub, qmdp_ub)
-        if bayes_lb > bayes_ub:
-            bayes_ub = bayes_lb
+        mc_lb = mc_val - 1.96 * mc_se
+        bayes_lb = min(max(det_floor, mc_lb), bayes_ub)
+        if use_det_pbvi and det_lb is not None:
+            bayes_val = min(max(det_floor, det_lb), bayes_ub)
+            bayes_se = 0.0
+        else:
+            bayes_val = min(max(det_floor, mc_val), bayes_ub)
+            bayes_se = mc_se
         bayes_method = "pbvi_fib_bracket"
 
     mem_val = suffix_vals[1]
