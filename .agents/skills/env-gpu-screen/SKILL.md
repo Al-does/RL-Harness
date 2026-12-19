@@ -78,9 +78,12 @@ chance or fails to separate from the Memoryless baseline:
 
 Before concluding and waking `env-discovery-orchestrator`:
 
-1. Verify compact `results/` were pushed to the experiment-repo launch branch
-   and (when required durability is enabled) B2 manifests / artifact uploads
-   are verified.
+1. Verify remote compact results were written under
+   `experiments/env_discovery/<slug>_<YYYY_MM>/gpu_screen/results/` (required
+   so `devops/vast/self_destruct.py`'s `experiments/**/results/**` collector
+   publishes them), pushed to the experiment-repo launch branch, and (when
+   required durability is enabled) B2 manifests / artifact uploads are
+   verified.
 2. Confirm the box self-destructed or destroy it explicitly:
    ```bash
    uv run --group devops python -m devops.vast.provision destroy --id <INSTANCE_ID> --yes

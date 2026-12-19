@@ -55,7 +55,7 @@ When spawning subagents, always specify: (1) the exact skill to load,
 | 2 | `env-critic-science` | Frontier | `brief.md`, `pareto.csv`, candidate JSONs | `critiques/science.md` only (read-only on code/spec) |
 | 2 | `env-critic-impl` | Mid | `brief.md`, candidate env/task/probe code, `RL-Harness/envs/hmm/` | `critiques/impl.md` only (read-only on code/spec) |
 | 2 | `env-critic-downstream` *(conditional)* | Frontier | `brief.md`, `pareto.csv`, candidate JSONs/code | `critiques/downstream.md` only (read-only on code/spec) |
-| 3 | `env-gpu-screen` | Mid / Lightweight (ops) — escalate to Frontier only on genuine RL plateau | `brief.md`, chosen candidate, `RL-Harness` Vast/RunPod skills | `gpu_screen/` compact results + `trainability_report.md` |
+| 3 | `env-gpu-screen` | Mid / Lightweight (ops) — escalate to Frontier only on genuine RL plateau | `brief.md`, chosen candidate, `RL-Harness` Vast/RunPod skills | `gpu_screen/results/` compact outputs + `gpu_screen/trainability_report.md` |
 
 Invoke `env-critic-downstream` whenever `brief.md` checks causal activation
 steering, zero-shot/few-shot transfer, or counterfactual interventions.
@@ -95,7 +95,9 @@ Frontier orchestrator.
    callback).
 2. Pass the exact branch/commit, chosen candidate parameters, `brief.md`
    (especially the RL Intervention Policy), matched baseline specs, and output
-   path (`gpu_screen/`).
+   path (`gpu_screen/results/` for remote-published compact outputs, since
+   `devops/vast/self_destruct.py` only publishes files under
+   `experiments/**/results/**`).
 3. **Sleep / stop immediately after spawning.** Wait for the completion
    callback. Do not poll the child session or SSH into the box while it runs.
 4. When woken by the GPU Runner:
