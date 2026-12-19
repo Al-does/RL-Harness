@@ -81,7 +81,10 @@ thresholds and settings. Supplying `model_snapshot` also writes a model-only
 projection. For CPU probes, use `load_model_snapshot(path, template)` from
 the same module on the CPU backend with a matching inference pytree. It
 reads only `metadata.json` and `model.bin`. Full recovery needs `state.bin`.
-The CLI handles configured artifact uploads at run end.
+The CLI handles configured artifact uploads at run end. Pass
+`--upload-artifacts` for incremental JAX checkpoint uploads and use
+`harness.storage.b2.download_jax_checkpoint` to recover an interrupted run.
+See [artifact storage](../docs/artifact_storage.md#recovering-an-interrupted-jax-run).
 
 Verify with `JAX_PLATFORMS=cpu uv run --extra jax pytest -q tests/test_jax_runner.py`.
 

@@ -1,14 +1,17 @@
-"""Backblaze B2 artifact upload via the S3-compatible API."""
+"""Backblaze B2 artifact storage via the S3-compatible API."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
+import re
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 from harness.context import RunContext
@@ -23,6 +26,9 @@ B2_ENV_KEYS = (
     "B2_PREFIX",
 )
 DEFAULT_B2_ENV_FILE = Path("~/.rl_harness_b2_env")
+_JAX_CHECKPOINT_FILE = re.compile(
+    r"checkpoints/step_[0-9]{12,}/(state\.bin|model\.bin|metadata\.json)"
+)
 
 
 def _utc_now() -> str:
@@ -218,6 +224,64 @@ def is_b2_configured() -> bool:
     return B2StorageConfig.from_env() is not None
 
 
+def download_jax_checkpoint(
+    prefix: str,
+    destination: Path,
+    *,
+    config: B2StorageConfig | None = None,
+    client: Any | None = None,
+) -> Path:
+    """Fetch one published JAX step into a fresh directory for --resume-from.
+
+    Pass the full object key prefix including the step directory. A run may
+    have been interrupted before either final manifest was written.
+    """
+    from harness.jax_checkpoints import read_checkpoint_metadata
+
+    resolved = config or B2StorageConfig.from_env()
+    if resolved is None:
+        raise RuntimeError("B2 checkpoint download is not configured")
+    destination = Path(destination)
+    if destination.exists():
+        raise FileExistsError(destination)
+    prefix = prefix.rstrip("/")
+    s3 = client or resolved.s3_client()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent, prefix=".downloading-") as staging:
+        directory = Path(staging)
+        response = s3.get_object(Bucket=resolved.bucket, Key=f"{prefix}/metadata.json")
+        with closing(response["Body"]) as body:
+            raw = body.read()
+        if hashlib.sha256(raw).hexdigest() != response.get("Metadata", {}).get("sha256"):
+            raise ValueError("Missing or mismatched checksum for metadata.json")
+        (directory / "metadata.json").write_bytes(raw)
+        info = read_checkpoint_metadata(directory)
+        if not prefix.endswith(f"/checkpoints/step_{info['env_steps']:012d}"):
+            raise ValueError("Checkpoint progress does not match the requested step")
+        # Never use remote metadata to construct arbitrary filenames.
+        payloads = ("state", "model") if "model" in info else ("state",)
+        for name in payloads:
+            path = directory / f"{name}.bin"
+            s3.download_file(resolved.bucket, f"{prefix}/{path.name}", str(path))
+            if _file_sha256(path) != info[name]["sha256"]:
+                raise ValueError(f"Checksum mismatch for {path.name}")
+        directory.rename(destination)
+    return destination
+
+
+def _already_uploaded(client: Any, bucket: str, row: dict[str, Any]) -> bool:
+    """Reuse only a matching object at this exact destination on finalization."""
+    try:
+        head = client.head_object(Bucket=bucket, Key=row["key"])
+    except Exception:
+        # A missing object or unavailable HEAD must fall back to a normal PUT.
+        return False
+    return (
+        head.get("ContentLength") == row["size_bytes"]
+        and head.get("Metadata", {}).get("sha256") == row["sha256"]
+    )
+
+
 def _upload_files(
     paths: list[Path],
     *,
@@ -227,24 +291,45 @@ def _upload_files(
     client: Any,
     kind: str | None = None,
     relative_path_prefix: str = "",
+    jax_checkpoints: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     root = source_root.resolve()
     files: list[dict[str, Any]] = []
     total_bytes = 0
+    incremental = kind is None
+    if jax_checkpoints:
+        # Publish metadata last in each directory, including on final retries.
+        paths.sort(key=lambda path: (path.parent, path.name == "metadata.json"))
     for path in paths:
         relative_path = path.resolve().relative_to(root).as_posix()
         key = f"{key_prefix}/{relative_path}"
         size_bytes = path.stat().st_size
+        checkpoint = jax_checkpoints and _JAX_CHECKPOINT_FILE.fullmatch(relative_path)
+        if checkpoint and incremental and path.suffix == ".bin":
+            # The JAX writer already hashed these immutable bytes during save.
+            # Finalization independently hashes all files for its manifest.
+            info = json.loads((path.parent / "metadata.json").read_text())
+            digest = info[path.stem]["sha256"]
+        else:
+            digest = _file_sha256(path)
         row: dict[str, Any] = {
             "relative_path": f"{relative_path_prefix}{relative_path}",
             "key": key,
             "uri": f"s3://{config.bucket}/{key}",
-            "sha256": _file_sha256(path),
+            "sha256": digest,
             "size_bytes": size_bytes,
         }
         if kind is not None:
             row["kind"] = kind
-        client.upload_file(str(path), config.bucket, key)
+        if not checkpoint:
+            client.upload_file(str(path), config.bucket, key)
+        elif incremental or not _already_uploaded(client, config.bucket, row):
+            client.upload_file(
+                str(path),
+                config.bucket,
+                key,
+                ExtraArgs={"Metadata": {"sha256": digest}},
+            )
         files.append(row)
         total_bytes += size_bytes
     return files, total_bytes
@@ -294,6 +379,7 @@ def upload_artifact_directory(
         key_prefix=prefix,
         config=resolved,
         client=s3,
+        jax_checkpoints=context.upload_artifacts is True,
     )
     return {
         "backend": "b2-s3",
@@ -343,6 +429,7 @@ def upload_run_artifacts(
         config=resolved,
         client=s3,
         kind="artifact",
+        jax_checkpoints=context.upload_artifacts is True,
     )
 
     # Upload compact results (JSON, plots, manifests, provenance) under a

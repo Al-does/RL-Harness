@@ -15,6 +15,7 @@ import jax.numpy as jnp
 from harness.artifacts import RunArtifacts, record_result, update_run_manifest
 from harness.context import RunContext
 from harness.jax_checkpoints import restore_checkpoint, save_checkpoint
+from harness.runners import queue_jax_checkpoint
 from harness.seeding import seed_sequence_to_int
 
 
@@ -126,7 +127,7 @@ def run_jax(
 
     artifacts = RunArtifacts.from_context(context)
     artifacts.prepare()
-    update_run_manifest(
+    manifest = update_run_manifest(
         context,
         jax_runner={
             "target_env_steps": target,
@@ -136,6 +137,7 @@ def run_jax(
             "metadata": metadata,
         },
     )
+    experiment_module = (manifest or {}).get("experiment", {}).get("module")
     if updates < final_update:
         chunk = _make_chunk(update, state, chunk_size)
 
@@ -186,6 +188,7 @@ def run_jax(
         )
         checkpoints.append(path)
         checkpoint_seconds += perf_counter() - checkpoint_start
+        queue_jax_checkpoint(context, path, experiment_module=experiment_module)
 
     update_run_manifest(
         context,
