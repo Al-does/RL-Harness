@@ -1,14 +1,11 @@
 import json
 import os
 import multiprocessing
-import shlex
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 
 import pytest
 
@@ -35,7 +32,6 @@ from devops.vast.self_destruct import (
     required_durability_completed,
 )
 from devops.vast.vast_client import VastClient, VastClientError
-from harness.hardware import available_cpus, ensure_ray_initialized
 
 
 def _offer(**overrides):
@@ -266,7 +262,6 @@ def test_bootstrap_environment_carries_runtime_safeguards():
 
     assert env["VAST_UV_SYNC_TIMEOUT_S"] == "900"
     assert env["VAST_UV_SYNC_STALL_S"] == "480"
-    assert env["RAY_ENABLE_UV_RUN_RUNTIME_ENV"] == "0"
     assert env["VAST_EXPERIMENT_REPO_URL"] == cfg.EXPERIMENT_REPO_URL
     assert env["VAST_LIBRARY_REPO_URL"] == cfg.LIBRARY_REPO_URL
     assert env["VAST_LIBRARY_GIT_REF"] == cfg.LIBRARY_DEFAULT_REF
@@ -624,21 +619,19 @@ def test_uv_sync_groups_reject_names_unsafe_for_the_remote_shell(group):
 @pytest.mark.parametrize(
     ("groups", "expected"),
     [
-        (None, "uv sync"),
-        ("", "uv sync"),
-        ("jax-cuda", "uv sync --group jax-cuda"),
-        ("jax-cuda,dev", "uv sync --group jax-cuda --group dev"),
+        (None, "uv sync --locked"),
+        ("", "uv sync --locked"),
+        ("jax-cuda", "uv sync --locked --group jax-cuda"),
+        ("jax-cuda,dev", "uv sync --locked --group jax-cuda --group dev"),
     ],
 )
 def test_bootstrap_turns_uv_groups_into_group_flags(groups, expected):
     bootstrap = (
         Path(__file__).resolve().parents[1] / "devops" / "vast" / "bootstrap.sh"
     ).read_text()
-    assert 'uv sync "${UV_SYNC_ARGS[@]}" > >(tee -a "$UV_LOG") 2>&1 &' in bootstrap
+    assert 'uv sync "${UV_SYNC_ARGS[@]}" > "$UV_LOG" 2>&1 &' in bootstrap
     assert 'fail "uv sync ${UV_SYNC_ARGS[*]} failed (exit $sync_rc)"' in bootstrap
-    snippet = "UV_SYNC_ARGS=()" + bootstrap.split("UV_SYNC_ARGS=()", 1)[1].split(
-        "log ", 1
-    )[0]
+    snippet = bootstrap[bootstrap.index("UV_SYNC_ARGS="):].split("log ", 1)[0]
     env = {"PATH": os.environ["PATH"]}
     if groups is not None:
         env["VAST_UV_SYNC_GROUPS"] = groups
@@ -746,7 +739,8 @@ def test_multi_box_readiness_is_concurrent(tmp_path, monkeypatch):
     assert max_active == 2
 
 
-def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
+@pytest.mark.parametrize("stale_lock", [False, True])
+def test_unready_host_replacement_depends_on_failure(tmp_path, monkeypatch, stale_lock):
     monkeypatch.setattr("devops.vast.provision.remote_ref_sha", lambda *a, **kw: "a" * 40)
     created = []
     destroyed = []
@@ -790,14 +784,29 @@ def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
         QUARANTINE_PATH=tmp_path / "quarantine.json",
     )
 
-    def ready_only_second(host, port, identity, cfg, log, **kwargs):
-        return host == "host-202"
+    run = subprocess.run
+
+    def ssh(command, **kwargs):
+        if command[0] != "ssh":
+            return run(command, **kwargs)
+        if command[-1] == "cat /root/.vast_bootstrap_failed":
+            reason = "LOCK_MISMATCH: stale lock" if stale_lock else "uv sync stalled"
+            return SimpleNamespace(returncode=0, stdout=reason)
+        failed = command[-1] == "test -f /root/.vast_bootstrap_failed"
+        return SimpleNamespace(returncode=int(failed and "root@host-202" in command))
 
     monkeypatch.setattr("devops.vast.vast_client.VastClient", FakeClient)
     monkeypatch.setattr("devops.vast.provision.check_local_ssh", lambda cfg: None)
-    monkeypatch.setattr("devops.vast.provision.wait_for_ready_ssh", ready_only_second)
+    monkeypatch.setattr("devops.vast.provision.subprocess.run", ssh)
     monkeypatch.setattr("devops.vast.terminals.write_ssh_config", lambda *args: None)
 
+    if stale_lock:
+        assert cmd_up(_up_args(count=1), cfg) == 1
+        assert created == [(1, 201)]
+        assert destroyed == [201]
+        assert not load_state(cfg)["instances"]
+        assert active_exclusions(cfg) == (set(), set())
+        return
     assert cmd_up(_up_args(count=1), cfg) == 0
     assert created == [(1, 201), (2, 202)]
     assert destroyed == [201]
@@ -806,44 +815,6 @@ def test_unready_host_is_destroyed_and_replaced(tmp_path, monkeypatch):
     machines, ips = active_exclusions(cfg)
     assert 10 in machines
     assert "10.0.0.1" in ips
-
-
-def test_available_cpus_uses_smallest_host_affinity_and_cgroup_limit():
-    values = {
-        "/sys/fs/cgroup/cpu.max": "1150000 100000",
-    }
-
-    def fake_read_text(path: Path, *args, **kwargs):
-        try:
-            return values[str(path)]
-        except KeyError as exc:
-            raise FileNotFoundError(path) from exc
-
-    with (
-        patch("harness.hardware.os.cpu_count", return_value=128),
-        patch(
-            "harness.hardware.os.sched_getaffinity",
-            return_value=set(range(64)),
-            create=True,
-        ),
-        patch.object(Path, "read_text", autospec=True, side_effect=fake_read_text),
-    ):
-        assert available_cpus() == pytest.approx(11.5)
-
-
-def test_ray_cpu_pool_is_capped_to_container_quota():
-    fake_ray = SimpleNamespace(is_initialized=Mock(return_value=False), init=Mock())
-
-    with (
-        patch.dict("sys.modules", {"ray": fake_ray}),
-        patch("harness.hardware.available_cpus", return_value=11.5),
-    ):
-        ensure_ray_initialized()
-
-    fake_ray.init.assert_called_once_with(
-        num_cpus=11,
-        runtime_env={"py_executable": shlex.quote(sys.executable)},
-    )
 
 
 @pytest.mark.parametrize("remote_exists", [False, True])

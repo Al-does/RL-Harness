@@ -31,14 +31,7 @@ uv run --locked pytest -q -m "not slow"
 ```
 
 Development uses JAX, Optax and pytest. Use `uv sync --locked --no-dev` to
-omit pytest or add `--extra jax-cuda` on a CUDA 13 host. The optional
-`legacy` extra installs Ray, RLlib, Tune and Torch for historical recipes
-and their integration tests.
-
-```bash
-uv run --locked --extra legacy pytest -q -m "not slow"
-uv sync --locked  # return to a JAX-only environment
-```
+omit pytest or add `--extra jax-cuda` on a CUDA 13 host.
 
 Plain `uv run` can retain packages from a previous install. Use an exact
 sync when switching environments, or `uv run --isolated --locked` for a
@@ -57,11 +50,8 @@ uv run --locked rl-harness \
 The CLI imports a dotted module path; the experiment package must be installed
 in that environment (the personal repo packages `experiments*`).
 
-Use `--runtime jax` in a mixed installation to preflight the requested
-device before importing the recipe. A JAX-only installation does this by
-default. For compatibility the CLI uses the legacy startup path when both
-Ray and Torch are installed and no runtime was selected. The recipe owns
-the training code.
+The CLI preflights JAX on the requested device before importing the recipe.
+The explicit `--runtime jax` flag is optional.
 
 Runtime-only options include `--seed`, `--smoke`, `--resume-from`,
 `--hardware-profile`, and output-directory overrides. Scientific
@@ -97,139 +87,14 @@ and default SAC collector use complete, synchronized
 episodes. See the [model contract](learners/AGENTS.md) and
 [environment contract](envs/AGENTS.md) for extension points.
 
-## Legacy RLlib recipes
+## Historical runs
 
-Experiment repos can expose `rl-harness[legacy]` as a dependency group
-(`legacy = ["rl-harness[legacy]"]` under `[dependency-groups]`). Update
-the experiment lock once when adding that group. From such a repo, run
-`uv run --locked --group legacy rl-harness MODULE --runtime legacy`.
-The runtime flag selects startup behavior. The group supplies the packages.
-For exact reproduction, use [the recorded pair of revisions and lock](docs/multi_repo.md#choosing-a-harness-revision).
+For Ray, RLlib, Tune and PyTorch recipes, use the recorded revisions or
+the matching `legacy-rllib` tags in [separate checkouts](docs/multi_repo.md#choosing-a-harness-revision).
+The [archived guide](https://github.com/Al-does/RL-Harness/blob/legacy-rllib/README.md#legacy-rllib-recipes)
+covers historical learners, setup and tests.
 
-### Phasic Policy Gradient
-
-`PPGConfig` implements the single-network ``detach`` architecture from Phasic
-Policy Gradient: PPO value gradients are detached from the shared encoder
-during policy phases, then periodic auxiliary phases train a second value head
-through that encoder while a frozen policy supplies the cloning KL target.
-
-```python
-from learners import PPGConfig
-
-config = PPGConfig().environment("CartPole-v1").training(
-    policy_iterations_per_aux=32,
-    aux_epochs=6,
-    aux_minibatch_size=8192,
-    aux_lr=3e-4,
-    beta_clone=1.0,
-    aux_value_loss_coeff=0.01,
-    aux_true_value_loss_coeff=0.01,
-)
-```
-
-For one-dimensional vector observations, `PPGConfig` defaults to the
-ready-to-use `PPGMLPModel`; no experiment-local model class is required. To use
-the harness transformer instead, set
-`RLModuleSpec(module_class=PPGTransformerModel, model_config=...)`. Custom
-actor-critic modules can compose `PPGAuxiliaryValueHead` before a base module
-that emits `Columns.EMBEDDINGS` during training.
-
-The auxiliary value losses are raw half-MSE, so their coefficients are
-reward-scale dependent. Keep `beta_clone` near the paper default of `1.0` and
-tune the value coefficients so value and cloning gradients are comparable.
-Each Learner snapshots its post-connector policy batches on CPU, preserving
-fixed value targets while discarding the much larger raw recurrent episodes.
-Auxiliary updates shuffle and transfer one processed policy batch at a time,
-avoiding a full multi-phase replay buffer on the learner device. PPG currently
-supports one local or remote Learner; multi-Learner DDP is rejected explicitly.
-
-### Invariant Decoupled Advantage Actor-Critic
-
-`IDAACConfig` implements Raileanu and Fergus's IDAAC algorithm. The associated
-`IDAACModel` has independent policy and value encoders; the policy encoder
-feeds both the action head and an action-conditioned advantage head. IDAAC also
-trains a temporal-order discriminator adversarially so policy features discard
-episode-progress information. Setting `invariance_loss_coeff=0.0` yields DAAC.
-
-```python
-from learners import IDAACConfig
-from learners.models import IDAACModel, IDAACModelConfig
-
-IDAACConfig().training(
-    num_epochs=1,
-    value_num_epochs=9,
-    value_update_frequency=1,
-    advantage_loss_coeff=0.25,
-    invariance_loss_coeff=0.001,
-)
-
-model_config = IDAACModelConfig(
-    encoder_type="transformer",
-    d_model=64,
-    n_layers=4,
-    n_heads=1,
-    context_len=10,
-    max_seq_len=32,
-).to_dict()
-```
-
-The default architecture uses independent 64-dimensional causal transformers
-for policy and value, matching the scale used by the MESS3 token-guess studies.
-A memoryless MLP remains available with `encoder_type="mlp"`. The Learner
-retains fixed GAE and old-value targets for the value phase and maintains
-isolated Adam optimizers for the policy, value network, and discriminator. On
-every policy minibatch, it steps the discriminator first and then evaluates the
-encoder-confusion loss against the updated, frozen discriminator. Temporal
-pairs use each transformer's contextual embeddings and all model/loss
-operations remain on the training device.
-
-### PPO distributional value critics
-
-RLlib 2.56 does not provide IQN for PPO. Compose the reusable value mixin with
-an existing actor-critic model and select the matching Learner:
-
-```python
-class IQNTransformerModel(IQNValueMixin, TransformerModel):
-    pass
-
-PPOConfig().training(vf_loss_coeff=0.0).learners(
-    learner_class=IQNPPOTorchLearner,
-    learner_config_dict={
-        "iqn_value/loss_coefficient": 0.5,
-        "iqn_value/huber_kappa": 1.0,
-    },
-).rl_module(
-    rl_module_spec=RLModuleSpec(
-        module_class=IQNTransformerModel,
-        model_config={
-            **base_model_config,
-            "iqn_value": {
-                "train_quantiles": 32,
-                "value_quantiles": 64,
-                "n_cosines": 64,
-            },
-        },
-    )
-)
-```
-
-This is a distributional PPO value critic trained against sampled on-policy
-lambda returns. It is not an IQN-DQN implementation.
-
-For QR-DQN-style fixed quantiles, compose `QRValueMixin` instead and select
-`QRPPOTorchLearner`. Configure the model with
-`"qr_value": {"num_quantiles": 64}`, set
-`"qr_value/loss_coefficient"` / `"qr_value/huber_kappa"` in
-`learner_config_dict`, and keep `vf_loss_coeff=0.0`. This is likewise a PPO
-critic option, not a replay-buffer QR-DQN algorithm. Fixed-quantile regression
-learns quantile locations directly, so it has no C51-style `v_min`/`v_max`
-support bounds. Scale `huber_kappa` to the task's return units. RLlib still
-reports its scalar value-MSE diagnostic for the quantile mean, but
-`vf_loss_coeff=0.0` removes that MSE from the training objective.
-
-See [the harness overview](docs/generic_harness_overview.md) for design
-guidance and [the refactor specification](docs/generic_harness_refactor.md)
-for detailed boundaries.
+## Analysis
 
 For belief-geometry analysis, start with the [workflow and tool guide](analysis/README.md).
 The [belief-geometry skill](.devin/skills/belief-geometry/SKILL.md) is a terse agent

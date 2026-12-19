@@ -1,6 +1,6 @@
 ---
 name: record-agent-issue
-description: Records reproducible bugs, failed tests or runs, regressions, and post-refactor integration failures in this RLlib harness. Use when debugging a coding, training, Ray/RLlib/Tune, GPU, remote-execution, analysis, or infrastructure problem, or when asked to log an issue for later triage.
+description: Records reproducible bugs, failed tests or runs, regressions, and post-refactor integration failures in this JAX harness. Use when debugging a coding, training, JAX, GPU, remote-execution, analysis, or infrastructure problem, or when asked to log an issue for later triage.
 ---
 
 # Record agent-discovered issue
@@ -55,7 +55,7 @@ Fill in every frontmatter field and make the record self-contained:
   they help a future investigator locate details.
 
 For RL training failures, also record experiment module, seed, smoke/full mode,
-hardware profile, and Ray/RLlib versions when they are available. Reference
+hardware profile, and JAX and jaxlib versions when they are available. Reference
 artifacts by path only; artifacts are not durable on self-destructing remote
 machines.
 

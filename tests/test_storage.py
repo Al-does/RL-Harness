@@ -14,7 +14,7 @@ from harness.artifacts import maybe_upload_run_artifacts, start_run_manifest
 from harness.cli import LoadedExperiment, execute_experiment
 from harness.context import RunContext
 from harness.jax_runner import run_jax
-from harness.runners import wait_for_pending_checkpoint_uploads
+from harness.checkpoint_uploads import wait_for_pending_checkpoint_uploads
 from harness.storage.b2 import (
     B2StorageConfig,
     B2_ENV_KEYS,
@@ -66,7 +66,7 @@ def test_upload_run_artifacts_writes_manifest_and_uploads(tmp_path, monkeypatch)
     experiment_dir = repo / "experiments" / "study" / "condition"
     results_dir = experiment_dir / "results" / "run-id"
     artifacts_dir = experiment_dir / "artifacts" / "run-id"
-    checkpoint = artifacts_dir / "checkpoints" / "module_state_final.pt"
+    checkpoint = artifacts_dir / "checkpoints" / "model.bin"
     checkpoint.parent.mkdir(parents=True)
     checkpoint.write_bytes(b"weights")
     context = make_context(
@@ -99,7 +99,7 @@ def test_upload_run_artifacts_writes_manifest_and_uploads(tmp_path, monkeypatch)
 
     uploaded_keys = [call.args[2] for call in client.upload_file.call_args_list]
     assert (
-        "dev/experiments/study/condition/run-id/checkpoints/module_state_final.pt"
+        "dev/experiments/study/condition/run-id/checkpoints/model.bin"
         in uploaded_keys
     )
     assert (
@@ -129,10 +129,10 @@ def test_upload_artifact_directory_uploads_under_run_prefix(
     (repo / ".git").mkdir()
     experiment_dir = repo / "experiments" / "study" / "condition"
     artifacts_dir = experiment_dir / "artifacts" / "run-id"
-    step_dir = artifacts_dir / "step_checkpoints" / "steps_002000000"
+    step_dir = artifacts_dir / "checkpoints" / "step_000002000000"
     step_dir.mkdir(parents=True)
-    (step_dir / "rllib_checkpoint.json").write_text("{}")
-    (step_dir / "weights.pt").write_bytes(b"weights")
+    (step_dir / "metadata.json").write_text("{}")
+    (step_dir / "state.bin").write_bytes(b"weights")
     context = make_context(
         tmp_path,
         experiment_dir=experiment_dir,
@@ -160,12 +160,12 @@ def test_upload_artifact_directory_uploads_under_run_prefix(
     uploaded_keys = [call.args[2] for call in client.upload_file.call_args_list]
     assert sorted(uploaded_keys) == [
         "dev/experiments/study/condition/run-id/"
-        "step_checkpoints/steps_002000000/rllib_checkpoint.json",
+        "checkpoints/step_000002000000/metadata.json",
         "dev/experiments/study/condition/run-id/"
-        "step_checkpoints/steps_002000000/weights.pt",
+        "checkpoints/step_000002000000/state.bin",
     ]
     assert summary["file_count"] == 2
-    assert summary["directory"] == "steps_002000000"
+    assert summary["directory"] == "step_000002000000"
     assert summary["files"][0]["sha256"]
     # Incremental uploads write no manifest files.
     assert not (

@@ -136,14 +136,14 @@ SYNC_TIMEOUT="${VAST_UV_SYNC_TIMEOUT_S:-1200}"
 STALL_S="${VAST_UV_SYNC_STALL_S:-480}"
 UV_LOG="/root/uv_sync.log"
 : > "$UV_LOG"
-UV_SYNC_ARGS=()
+UV_SYNC_ARGS=(--locked)
 IFS=', ' read -r -a UV_GROUPS <<< "${VAST_UV_SYNC_GROUPS:-}"
 for group in "${UV_GROUPS[@]}"; do
     [ -n "$group" ] && UV_SYNC_ARGS+=(--group "$group")
 done
 log "uv sync ${UV_SYNC_ARGS[*]} in $EXPERIMENT_DIR (timeout=${SYNC_TIMEOUT}s stall=${STALL_S}s)"
 cd "$EXPERIMENT_DIR" || fail "cannot cd $EXPERIMENT_DIR"
-uv sync "${UV_SYNC_ARGS[@]}" > >(tee -a "$UV_LOG") 2>&1 &
+uv sync "${UV_SYNC_ARGS[@]}" > "$UV_LOG" 2>&1 &
 UV_PID=$!
 START_TS=$(date +%s)
 LAST_SIZE=0
@@ -169,48 +169,22 @@ while kill -0 "$UV_PID" 2>/dev/null; do
 done
 wait "$UV_PID"
 sync_rc=$?
+cat "$UV_LOG"
 if [ "$sync_rc" -ne 0 ]; then
+    if grep -Eq 'lockfile .*needs to be updated|Unable to find lockfile|Group .+ is not defined' "$UV_LOG"; then
+        fail "LOCK_MISMATCH: check the experiment lock, dependency groups and harness revision"
+    fi
     fail "uv sync ${UV_SYNC_ARGS[*]} failed (exit $sync_rc)"
 fi
 
 # --- ready --------------------------------------------------------------
 # --no-sync: validate the env exactly as synced above (incl. extra groups).
-uv run --no-sync python - <<'PY' || fail "torch CUDA validation failed"
-from importlib.util import find_spec
-
-if find_spec("torch") is None:
-    # JAX-only installs validate their accelerator below.
-    raise SystemExit(0)
-import torch
-
-print(
-    "torch", torch.__version__,
-    "built_cuda", torch.version.cuda,
-    "cuda_available", torch.cuda.is_available(),
-)
-if not torch.cuda.is_available():
-    raise SystemExit("CUDA is unavailable despite a GPU rental; host driver/runtime is incompatible")
-print("gpu", torch.cuda.get_device_name(0))
-PY
-# A JAX CUDA plugin that cannot reach the GPU silently trains on CPU; refuse it.
 uv run --no-sync python - <<'PY' || fail "JAX CUDA validation failed"
-from importlib import metadata
-from importlib.util import find_spec
-import os
+import jax
+from harness.hardware import preflight_jax
 
-plugins = sorted(
-    name
-    for dist in metadata.distributions()
-    if (name := (dist.metadata["Name"] or "").lower().replace("_", "-")).startswith("jax-cuda")
-)
-groups = os.environ.get("VAST_UV_SYNC_GROUPS", "").replace(",", " ").split()
-if plugins or "jax-cuda" in groups or find_spec("torch") is None:
-    import jax
-
-    print("jax", jax.__version__, "plugins", plugins, "backend", jax.default_backend())
-    if jax.default_backend() != "gpu":
-        raise SystemExit("JAX cannot use the rented GPU")
-    jax.jit(lambda value: value + 1)(jax.numpy.int32(1)).block_until_ready()
+device = preflight_jax("cuda4090")
+print("jax", jax.__version__, "gpu", device.device_kind)
 PY
 touch "$READY_SENTINEL"
 log "env ready -> $READY_SENTINEL"

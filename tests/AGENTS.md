@@ -2,7 +2,8 @@
 
 - Extend the nearest suite for a specific failure a new study could encounter.
   Use small inline CPU fixtures, explicit seeds and disabled artifact uploads.
-  Keep named study smoke runs in the experiment repo and RLlib suites in `legacy/`.
+  Keep named study smoke runs in the experiment repo. Historical suites live
+  on the `legacy-rllib` tag. Keep the default suite free of framework skips.
 - For shared validation, exercise each distinct failure through a representative
   public caller. Match the relevant error so a different guard cannot pass the
   test. Add caller-specific cases for shape, alignment or chronology differences.

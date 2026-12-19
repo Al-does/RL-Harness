@@ -57,7 +57,7 @@ def test_generic_package_dependencies_point_inward_only():
         for path in (ROOT / package).rglob("*.py"):
             if "tests" in path.parts:
                 continue
-            invalid = imported_roots(path) & set(prohibited)
+            invalid = imported_roots(path) & {*prohibited, "ray", "torch"}
             if invalid:
                 violations.append(
                     f"{path.relative_to(ROOT)} imports {sorted(invalid)}"

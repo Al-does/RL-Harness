@@ -75,8 +75,7 @@ memory of prior observations and actions.
 Set `observation_mode="state"` for the fully observable diagnostic MDP. The
 policy receives the current joint component state before every decision as a
 one-hot `Box(256)`, whose active index uses the state encoding documented
-above. A box representation works directly with RLlib's standard neural
-encoders. This single flag composes with either 10-action comparison:
+above. This flag works with either 10-action comparison.
 
 ```python
 # Fully observable global-alias control.

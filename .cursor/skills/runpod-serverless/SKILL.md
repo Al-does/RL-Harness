@@ -35,9 +35,7 @@ debugging session is required.
   omits CUDA placement controls.
 - Always use `--forward-b2`; the command must include `--upload-artifacts` and a
   `--run-id` equal to `--run-name`.
-- Choose a hardware profile that fits one GPU (`--smoke` or
-  `--hardware cuda4090`). Do not launch non-smoke `cuda4090_gpuinfer` on a
-  1-GPU endpoint (1.8 GPUs requested).
+- Use `--runtime jax --hardware cuda4090` for a single-process GPU job.
 - Never forward `RUNPOD_API_KEY` to the worker or put secrets in job input.
 - Let `up` block through terminal status and endpoint deletion. Do not detach
   it. Use `status` and `reap` only as crash-recovery backstops.
@@ -51,7 +49,7 @@ debugging session is required.
   plus verified B2 durability (`canonical_manifest_key`). Publication failure
   is a warning with a recoverable bundle.
 - For retryable cold-start/queue failures, prefer `--reuse-endpoint` or
-  `--fallback pods` instead of creating a new endpoint that re-pulls the image.
+  `--fallback pods --pod-image "$POD_IMAGE"` with a separate JAX Pod digest.
 
 ## Prerequisites
 
@@ -67,15 +65,10 @@ Required Cursor Runtime Secrets or process environment:
 `B2_PREFIX` is optional.
 
 The GHCR worker package must be public because registry credentials are not
-stored in RunPod. For `--runtime jax`, follow the locked CUDA build in
-`devops/serverless/README.md` and supply the published JAX image by digest.
-Use the following published image only for legacy jobs:
-
-```text
-ghcr.io/al-does/rl-harness-runpod-serverless@sha256:6497d446f14046c581e188fbb60bea4253684b6d5a72655e9a8265967bdcfcab
-```
-Live-validated for the phased-execution redesign (workload_success + publication_status + canonical_manifest_key).
-
+stored in RunPod. Use a published image from the locked CUDA 13 build in
+`devops/serverless/README.md`. Set `IMAGE` to its public digest reference.
+The experiment's Python 3.13 lock must include the `jax-cuda` group and
+`rl-harness[storage]`.
 
 If anonymous pull fails, make the package public in GitHub's package settings
 before launching. Do not work around private visibility by persisting a registry
@@ -83,25 +76,25 @@ token in RunPod.
 
 ## Launch workflow
 
-Run from this harness checkout with the experiment fork alongside it. For
-JAX include `--runtime jax --hardware cuda4090` in the inner command and
-use the corresponding JAX worker digest. The example below is for legacy:
+Run from this harness checkout with the experiment fork alongside it.
+For optional Pods fallback, supply the separate `POD_IMAGE` from
+`devops/runpod/pods/README.md`. Omit both fallback flags when unavailable.
 
 ```bash
 uv run python -m devops.serverless.provision up \
   --experiment-repo ../rl-experiments \
   --experiment-ref EXPERIMENT_SHA \
   --library-ref HARNESS_SHA \
-  --image ghcr.io/al-does/rl-harness-runpod-serverless@sha256:DIGEST \
+  --image "$IMAGE" \
   --run-name RUN_NAME \
-  --run "rl-harness experiments.study.condition.experiment --smoke --upload-artifacts --run-id RUN_NAME" \
+  --run "rl-harness experiments.study.condition.experiment --runtime jax --hardware cuda4090 --smoke --upload-artifacts --run-id RUN_NAME" \
   --max-age 0.5 \
   --queue-timeout 15 \
   --ttl 1 \
   --max-price 1.12 \
   --max-estimated-cost 1.40 \
   --forward-b2 \
-  --fallback pods \
+  --fallback pods --pod-image "$POD_IMAGE" \
   --dry-run
 ```
 
@@ -150,9 +143,10 @@ For a validation run, record:
 1. Exact experiment SHA, harness SHA, and image digest.
 2. Preflight resource contract and endpoint capacity.
 3. Endpoint policy and CUDA 13 placement.
-4. Actual GPU, CUDA version and framework versions. For JAX record the
-   experiment lock SHA-256, JAX, jaxlib, CUDA plugin and Optax versions.
-5. Positive training iteration and created checkpoints.
+4. Actual GPU, CUDA version, experiment lock SHA-256, JAX, jaxlib, CUDA
+   plugin and Optax versions.
+5. Completed update budget, uploaded metrics and final checkpoint
+   `state.bin` and `metadata.json`.
 6. `canonical_manifest_key` plus hash-verified retrieval of artifacts **and**
    compact JSON/plots.
 7. `workload_success=true` with independently reported `publication_status`.

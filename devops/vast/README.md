@@ -34,7 +34,7 @@ default `results` branch.
 - **B2 credentials** for the default required-durability self-destruct mode.
   Set `B2_BUCKET`, `B2_ENDPOINT`, `B2_APPLICATION_KEY_ID`, and
   `B2_APPLICATION_KEY`; use `--durability compact-only` only when losing
-  checkpoints and Tune artifacts is intentional.
+  checkpoints and raw metrics is intentional.
 - The `devops` dependency group: `uv sync --group devops` (installs `vastai`
   locally only — it is never installed on the boxes).
 
@@ -48,12 +48,12 @@ uv run --group devops python -m devops.vast.provision up -n 2 --dry-run
 
 # Rent 1 on-demand box, run a smoke train in tmux, auto-open a terminal tab
 uv run --group devops python -m devops.vast.provision up -n 1 \
-  --run "rl-harness experiments.mess3_belief_geometry_2026_07.reward_only.experiment --seed 0 --smoke" --yes
+  --run "rl-harness experiments.mess3_belief_geometry_2026_07.reward_only.experiment --runtime jax --hardware cuda4090 --seed 0 --smoke --publish-smoke" --yes
 
 # Rent 3 interruptible (spot) boxes; each pushes compact results and self-destructs
 uv run --group devops python -m devops.vast.provision up -n 3 --mode interruptible \
   --branch cursor/my-experiment --run-name sweepA \
-  --run "rl-harness experiments.mess3_belief_geometry_2026_07.reward_only.experiment --seed 0"
+  --run "rl-harness experiments.mess3_belief_geometry_2026_07.reward_only.experiment --runtime jax --hardware cuda4090 --seed 0"
 
 # See what you have running
 uv run --group devops python -m devops.vast.provision status
@@ -68,8 +68,8 @@ uv run --group devops python -m devops.vast.provision up -n 1 \
 # Destroy any tracked box older than the max-age cap (local backstop; cron this)
 uv run --group devops python -m devops.vast.provision reap --yes
 
-# Tear everything down
-uv run --group devops python -m devops.vast.provision destroy --all
+# Tear down this run’s instance
+uv run --group devops python -m devops.vast.provision destroy --id <instance-id>
 ```
 
 `up` is the default subcommand, so `... provision -n 2 --dry-run` also works.
@@ -185,14 +185,13 @@ replaced from the remaining pool. On-box `uv sync` also fails after
 
 ## JAX-ready by default (`UV_SYNC_GROUPS`)
 
-Bootstrap runs `uv sync --group jax-cuda` in the experiment repo (logged to
-`/root/uv_sync.log`). This installs the JAX CUDA stack. Repos with legacy
-recipes also select the library's `legacy` extra for Torch. The group list
-is `UV_SYNC_GROUPS` in `config.py`, forwarded as `VAST_UV_SYNC_GROUPS`.
-Readiness checks Torch CUDA when installed. A JAX-only install, an explicit
-`jax-cuda` group or an installed JAX CUDA plugin requires a GPU backend
-and a successful compiled JAX operation. Run with `--runtime jax` in a
-mixed installation.
+Bootstrap runs `uv sync --locked --group jax-cuda` in the experiment repo (logged to
+`/root/uv_sync.log`). The group list comes from `UV_SYNC_GROUPS` in
+`config.py`, forwarded as `VAST_UV_SYNC_GROUPS`. Bootstrap runs the harness's
+compiled GPU probe with the synced interpreter before marking the box ready.
+If the experiment lock disagrees with the harness revision, provisioning
+tears down failed instances and stops renting replacements. Update both
+revisions together before retrying.
 
 The experiment repo must define every listed group: a missing group fails the
 sync and therefore bootstrap. To launch a ref that predates `jax-cuda`, add
@@ -222,7 +221,7 @@ runner's teardown hook fires when the run finishes:
 1. Under the default required durability mode, verify B2 upload completed for
    each pending run manifest.
 2. Stage **only** new files under `experiments/**/results/**`. Each experiment's
-   ignored `artifacts/` tree keeps checkpoints (`.pt`, `.pkl`, tune trees), raw
+   ignored `artifacts/` tree keeps JAX checkpoints, raw
    payloads, and verbose logs out of Git. Experiment recipes decide what to
    write into `results/` (typically JSON curves and manifests; a plot saved
    there intentionally will be published).
@@ -252,18 +251,8 @@ Notes and tradeoffs:
 - Durable teardown refuses to rent without a GitHub token that can push to the
   experiment repository. If the later push still fails, inspect `/root/run.log`,
   repair credentials or Git state, and recover the result before the max-age cap.
-- Ray's `uv run` runtime-env hook can recreate the project environment for
-  every worker. `run_remote.sh` activates the already-synced `.venv` and invokes
-  the requested command directly, so Ray workers reuse that environment.
-- Boxes report the host's core count (`nproc` can say 128) but are capped by a
-  docker CPU quota (often ~16); size Ray workloads from
-  `/sys/fs/cgroup/cpu.max` (or the cgroup-v1 quota files), not
-  `os.cpu_count()`. `harness/hardware.py` uses that quota for Ray's logical CPU
-  pool and experiment resource sizing, preventing phantom schedulable cores.
-- The pinned `torch==2.12.1` PyPI wheels are CUDA-13 builds; hosts with older
-  drivers (e.g. 570 / CUDA 12.8) import fine but `torch.cuda.is_available()`
-  is False. `scoring.py` gates offers on `cuda_max_good >= MIN_CUDA` (13.0),
-  and bootstrap refuses readiness unless torch can actually use the GPU.
+- `run_remote.sh` activates the synced `.venv` and runs the command directly.
+- `scoring.py` requires `cuda_max_good >= MIN_CUDA` (13.0) for JAX CUDA wheels.
 - Bootstrap logs the cgroup CPU quota, host load, and current PCIe generation
   and width. `uv sync` has a bounded total timeout (`UV_SYNC_TIMEOUT_S`) so a
   pathological network does not consume the full max-age window silently.

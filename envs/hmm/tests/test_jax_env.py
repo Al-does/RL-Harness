@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import gymnasium as gym
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
-jax = pytest.importorskip("jax")
-import jax.numpy as jnp  # noqa: E402
-
-from envs.hmm import ActionDecision, HMMEnv, HMMModel, TransitionEvent  # noqa: E402
-from envs.hmm.jax_env import EdgeTask, JaxControlledHMMEnv, JaxHMMEnv  # noqa: E402
+from envs.hmm import ActionDecision, HMMEnv, HMMModel, TransitionEvent
+from envs.hmm.jax_env import EdgeTask, JaxControlledHMMEnv, JaxHMMEnv
 
 EPISODE_LENGTH = 6
 

@@ -1,4 +1,4 @@
-"""Shared background checkpoint publication for JAX and legacy runs."""
+"""Background publication of immutable JAX checkpoints."""
 
 from __future__ import annotations
 
@@ -49,48 +49,21 @@ def wait_for_pending_checkpoint_uploads() -> None:
             pass
 
 
-def _checkpoint_upload_policy(
-    context: RunContext, upload: bool | None
-) -> bool | None:
-    if upload is not None:
-        return upload
-    if context.upload_artifacts is not None:
-        return context.upload_artifacts
-    if context.smoke and not context.publish_smoke:
-        return False
-    return None
-
-
-def queue_checkpoint_upload(
-    context: RunContext,
-    path: Path,
-    *,
-    upload: bool | None,
-    experiment_module: str | None = None,
+def queue_jax_checkpoint(
+    context: RunContext, path: Path, *, experiment_module: str | None
 ) -> None:
-    """Queue a best-effort B2 upload of a freshly saved checkpoint.
-
-    The upload runs on a single background worker, so training never waits
-    on B2. Failures are logged and never abort training; the end-of-run
-    ``maybe_upload_run_artifacts`` pass remains the durability backstop.
-    """
+    """Overlap one upload with training. Final publication retries failures."""
+    if context.upload_artifacts is not True:
+        return
+    wait_for_pending_checkpoint_uploads()
     from harness.storage import is_b2_configured, upload_artifact_directory
 
-    policy = _checkpoint_upload_policy(context, upload)
-    configured = is_b2_configured()
-    if policy is False or (policy is None and not configured):
-        return
-    if not configured:
+    if not is_b2_configured():
         raise RuntimeError(
             "checkpoint upload was requested but B2 is not configured. "
             "Set B2_BUCKET, B2_ENDPOINT, B2_APPLICATION_KEY_ID, and "
             "B2_APPLICATION_KEY."
         )
-    _PENDING_CHECKPOINT_UPLOADS[:] = [
-        future
-        for future in _PENDING_CHECKPOINT_UPLOADS
-        if not future.done()
-    ]
     options = {"experiment_module": experiment_module} if experiment_module else {}
     future = _checkpoint_upload_worker().submit(
         upload_artifact_directory, context, path, **options
@@ -99,13 +72,3 @@ def queue_checkpoint_upload(
     future.add_done_callback(
         lambda done: _report_checkpoint_upload(path, done)
     )
-
-
-def queue_jax_checkpoint(
-    context: RunContext, path: Path, *, experiment_module: str | None
-) -> None:
-    """Overlap one immutable checkpoint upload with subsequent JAX updates."""
-    if context.upload_artifacts is not True:
-        return
-    wait_for_pending_checkpoint_uploads()
-    queue_checkpoint_upload(context, path, upload=None, experiment_module=experiment_module)

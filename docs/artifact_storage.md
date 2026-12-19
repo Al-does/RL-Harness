@@ -1,23 +1,17 @@
 # Backblaze B2 artifact storage
 
 Large experiment outputs live under ignored `artifacts/<run-id>/` trees:
-checkpoints, Tune trial directories, `.pt` weights, raw payloads, and logs.
+checkpoints, model snapshots, raw payloads, and logs.
 Compact findings stay in tracked `results/<run-id>/`.
 
 When B2 credentials are configured, the harness uploads the entire
 `artifacts/<run-id>/` tree at the end of a run (success or failure), records
 URIs in `results/<run-id>/`, and leaves the local files in place.
 
-Checkpoints also upload incrementally: directories saved through
-`save_algorithm_checkpoint` and Tune-managed checkpoints are pushed to the
-run's B2 prefix right after saving, so long runs keep durable checkpoints even
-if the machine dies mid-run. Uploads run on a single background worker, so
-training normally overlaps B2 network work. Tune waits for the previous upload
-at the next checkpoint boundary before it may retire that checkpoint.
-Per-checkpoint uploads write no manifests and never abort training; the
-end-of-run upload remains the backstop that records `durability_manifest.json`.
-Pass `upload=False` to opt a specific direct save out. Throwaway `--smoke` runs
-skip checkpoint upload by default.
+Use `--upload-artifacts` to overlap checkpoint uploads with training.
+The next checkpoint waits for the previous upload. Final publication retries
+incomplete uploads and records `durability_manifest.json`. See
+[recovery](#recovering-an-interrupted-jax-run) for interrupted jobs.
 
 ## What you need to do in Backblaze
 
@@ -162,7 +156,7 @@ run id:
 Example:
 
 ```text
-prod/experiments/mess3_belief_geometry_2026_07/reward_only/20260718T205806Z-1028e338/tune/PPO_.../checkpoint_000001/...
+prod/experiments/study/condition/run-id/checkpoints/step_000000491520/state.bin
 ```
 
 ## What gets recorded locally
@@ -213,10 +207,6 @@ uv run rl-harness experiments.study.condition.experiment --upload-artifacts
 uv run rl-harness experiments.study.condition.experiment --no-upload-artifacts
 ```
 
-For RLlib the CLI policy applies to incremental and final uploads. A direct
-`save_algorithm_checkpoint(..., upload=True)` or `upload=False` overrides the
-policy for that save.
-
 ## Recovering an interrupted JAX run
 
 Pass `--upload-artifacts` to publish each completed `run_jax` checkpoint
@@ -261,8 +251,8 @@ export AWS_ACCESS_KEY_ID="$B2_APPLICATION_KEY_ID"
 export AWS_SECRET_ACCESS_KEY="$B2_APPLICATION_KEY"
 aws s3 cp \
   --endpoint-url "$B2_ENDPOINT" \
-  "s3://alex-rl-artifacts/prod/experiments/.../checkpoints/module_state_final.pt" \
-  ./module_state_final.pt
+  "s3://alex-rl-artifacts/prod/experiments/.../checkpoints/model.bin" \
+  ./model.bin
 ```
 
 Or read `remote_artifacts.json` from the tracked results folder and copy the

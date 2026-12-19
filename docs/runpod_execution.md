@@ -16,7 +16,7 @@ Every job reports these phases:
 | `PROVISIONING` | Create or reuse endpoint/Pod; capacity vs image-init |
 | `BOOTSTRAP` | Clone exact SHAs, install sources, validate runtime |
 | `TRAINING` | Run the experiment command |
-| `ANALYSIS` | Optional offline/portable analysis hooks |
+| `ANALYSIS` | Optional offline analysis hooks |
 | `DURABLE_UPLOAD` | Verified B2 upload of artifacts + compact results |
 | `RESULTS_PUBLICATION` | Best-effort Git overlay onto `results` |
 | `CLEANUP` | Delete endpoint/Pod; retain billing metadata |
@@ -30,32 +30,30 @@ was verified. Results-branch publication is reported separately
 1. Resolve refs with `git rev-parse` when they are not already full SHAs.
 2. Verify both exact SHAs via the GitHub Commits API (fail closed on 404).
 3. Require digest-pinned images and probe anonymous GHCR pullability.
-4. Build a declarative `ResourceContract` from the hardware profile + `--smoke`
-   without constructing a Ray cluster.
+4. Derive the single-process resource contract from the hardware profile and
+   `--smoke`. The default GPU profile is `cuda4090`.
 5. Reject jobs whose total GPU/CPU demand exceeds endpoint capacity.
-6. Print the complete resource and cost plan (dry-run stops here).
+6. Print the resource and cost plan (dry-run stops here).
 
-Flash replaces step 3 with a source-artifact fingerprint and verifies the
-deployed endpoint uses RunPod's managed Flash runtime. It accepts the managed
-Python 3.12, Torch `>=2.9,<3`, and CUDA runtime `>=12.8`; exact observed
-versions are recorded in durable results.
+Serverless uses a [locked CUDA 13 image](../devops/serverless/README.md#build-a-jax-cuda-13-worker).
+Flash verifies a source fingerprint and uses a managed Python 3.12 launcher.
+Pods require a public JAX Pod image supplied with `--image`.
 
-Serverless `--runtime jax` jobs use a dedicated [locked CUDA image](../devops/serverless/README.md#build-a-jax-cuda-13-worker)
-and default to `cuda4090` with a single process and no Ray runners.
-The legacy default profile is `cuda4090_gpuinfer`. A non-smoke trial on
-that profile requests `1.0 + 8×0.1 = 1.8` GPUs and is rejected on a 1-GPU
-endpoint. Use `--smoke`, `--hardware cuda4090`, or a larger GPU count.
+All three workers sync the experiment's locked `jax-cuda` group and run a
+compiled JAX GPU probe before training. The experiment lock must include
+the sibling library and its storage extra for B2 uploads. Use
+`--runtime jax --hardware cuda4090 --upload-artifacts` in the training command.
 
 ## Durability
 
 `harness.storage.b2.upload_run_artifacts` uploads:
 
-- the full `artifacts/` tree (checkpoints, Tune trees, logs)
+- the full `artifacts/` tree (checkpoints, metrics, logs)
 - the compact `results/` tree (JSON, plots, manifests, provenance)
 
 A canonical `durability_manifest.json` (key returned as
-`canonical_manifest_key`) lists every object with SHA-256 and size. Legacy
-`remote_artifacts.json` remains for older tools.
+`canonical_manifest_key`) lists every object with SHA-256 and size. The worker
+also retains `remote_artifacts.json` for artifact retrieval.
 
 ## Results publication
 
@@ -68,20 +66,16 @@ Publication uses a clean worktree rooted at the current `results` tip:
 5. Deterministic content conflicts fail immediately.
 6. Failures are warnings with a recoverable local/remote bundle.
 
-## Portable checkpoints
+## JAX training evidence
 
-`analysis.portable_checkpoint` stores:
+Serverless and Flash require a completed run manifest with GPU execution and
+positive update and environment step counts matching the requested budget.
+The artifact index must include nonempty `metrics.jsonl` and the final
+`checkpoints/step_<12-digit-step>/{state.bin,metadata.json}`. The handler
+reports the completed update count as `training_iteration`.
 
-- module class + config
-- RLModule state (`module_state.pt`)
-- environment specification
-- checkpoint step
-- experiment/harness SHAs
-- analysis protocol
-
-`load_portable_module` restores weights without starting Ray or environment
-runners. Use `export_portable_from_algorithm_checkpoint` once if you still have
-a full RLlib checkpoint.
+For recovery, see [interrupted JAX runs](artifact_storage.md#recovering-an-interrupted-jax-run).
+Historical worker code is available at the `legacy-rllib` tag.
 
 ## Provisioning UX and fallback
 
@@ -89,7 +83,8 @@ a full RLlib checkpoint.
   initialization** even when the provider still reports `IN_QUEUE`.
 - `--reuse-endpoint` submits to a healthy endpoint without recreating it.
 - `--keep-endpoint-on-retryable-failure` retains an endpoint after queue timeout.
-- `--fallback pods` automatically hands off to Pods after Serverless
+- `--fallback pods --pod-image "$POD_IMAGE"` selects a separate, digest-pinned
+  Pod image for automatic handoff after Serverless
   queue/image-init/provisioning failures.
 - Deterministic preflight failures never create endpoints.
 - All failure paths delete endpoints unless explicitly retained, and keep enough
@@ -111,5 +106,5 @@ persisted locally so `status` and `watch` can recover interrupted monitoring.
 ## Image cold-start (structural)
 
 The JAX image caches experiment dependencies independently of recipe code.
-The legacy worker layers the SDK and handler on the Pods digest.
+Pods and Flash install the experiment dependencies at startup.
 See `devops/runpod/execution/image_coldstart.md`.

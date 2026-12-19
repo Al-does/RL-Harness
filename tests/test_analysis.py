@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from analysis.checkpoints import discover_checkpoints, training_iteration_from_row
 from analysis.contexts import (
@@ -639,51 +638,22 @@ def test_checkpoint_discovery_uses_complete_directory_markers(tmp_path):
         results_dir=tmp_path / "results",
         artifacts_dir=tmp_path / "artifacts",
     )
-    direct = artifacts.checkpoints_dir / "iteration_000001"
-    direct.mkdir(parents=True)
-    (direct / "rllib_checkpoint.json").write_text("{}")
-    tune = artifacts.tune_dir / "trial" / "checkpoint_000002"
-    tune.mkdir(parents=True)
+    assert discover_checkpoints(artifacts) == []
 
-    for name in ("step_000000000016", ".saving-partial"):
-        path = artifacts.checkpoints_dir / name
-        path.mkdir()
+    initial = artifacts.checkpoints_dir / "step_000000000000"
+    latest = artifacts.checkpoints_dir / "step_000000000016"
+    staging = artifacts.checkpoints_dir / ".saving-partial"
+    for path in (latest, initial, staging):
+        path.mkdir(parents=True)
         (path / "metadata.json").touch()
         (path / "state.bin").touch()
-    jax_checkpoint = artifacts.checkpoints_dir / "step_000000000016"
-    assert discover_checkpoints(artifacts) == [direct, jax_checkpoint, tune]
+
+    projection = artifacts.checkpoints_dir / "step_000000000008"
+    projection.mkdir()
+    (projection / "metadata.json").touch()
+    (projection / "model.bin").touch()
+    assert discover_checkpoints(artifacts) == [initial, latest]
+
+
+def test_training_iteration_from_jax_metrics():
     assert training_iteration_from_row({"updates": 2, "env_steps": 16}) == 2
-
-
-def test_module_only_loading_never_restores_algorithm(tmp_path, monkeypatch):
-    ray = pytest.importorskip("ray")
-    from unittest.mock import MagicMock
-    from ray.rllib.core.rl_module.rl_module import RLModule
-    from analysis.checkpoints import load_module_only
-
-    def forbid(*args, **kwargs):
-        raise AssertionError("module-only loading must not start Ray or an Algorithm")
-
-    monkeypatch.setattr(ray, "init", forbid)
-    monkeypatch.setattr("analysis.checkpoints.load_algorithm", forbid)
-    calls = []
-    module = MagicMock(spec=RLModule)
-    monkeypatch.setattr(RLModule, "from_checkpoint", lambda path: calls.append(path) or module)
-    nested = tmp_path / "learner_group/learner/rl_module/default_policy"
-    nested.mkdir(parents=True)
-    (nested / "module_state.pkl").write_bytes(b"fixture")
-    assert load_module_only(tmp_path) is module
-    assert load_module_only(nested) is module
-    assert calls == [str(nested.resolve())] * 2
-
-
-def test_module_only_loading_rejects_wrong_paths_and_module_ids(tmp_path):
-    pytest.importorskip("ray")
-    from analysis.checkpoints import load_module_only
-
-    (tmp_path / "algorithm_state.pkl").write_bytes(b"not a module")
-    with pytest.raises(FileNotFoundError, match="RLModule"):
-        load_module_only(tmp_path)
-    for identifier in ("", ".", "..", "../other", "nested/policy", "nested\\policy", None):
-        with pytest.raises(ValueError, match="module_id"):
-            load_module_only(tmp_path, module_id=identifier)

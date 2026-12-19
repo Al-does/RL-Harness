@@ -4,7 +4,7 @@ This package is shared infrastructure. It owns validated HMM data, exact
 belief updates, simulation, history, observations, diagnostics, and the
 Gymnasium lifecycle. Domain and experiment semantics do not belong here.
 
-## Gymnasium and RLlib extension path
+## Gymnasium extension path
 
 - For a new action/reward objective, add one file under
   `envs/<domain>/tasks/<task_name>.py`.
@@ -44,7 +44,7 @@ class MyTask:
 - Do not add task-name branches, modes, one-off config fields, domain rewards,
   domain transition rules, or experiment assumptions to `HMMEnv`.
 - Do not change generic behavior merely to make one experiment shorter.
-- Keep RLlib config values primitive and serializable; tasks are loaded via
+- Keep environment config values primitive and serializable. Load tasks via
   `package.module:Class`.
 - Read `docs/env_architecture.md` before changing this package.
 
@@ -108,7 +108,7 @@ with precomputed joint kernels. Choose `strength`, `reward_state` and
 `rewarded_factors` separately. For a local variant use
 `dataclasses.replace(wing_task(model), kernels=my_table)` or replace
 `reward` and `reset`. The neutral reset always uses the model kernel.
-Check changes with `uv run --extra jax pytest -q envs/hmm/tests envs/wing/tests`.
+Check changes with `uv run --locked pytest -q envs/hmm/tests envs/wing/tests`.
 
 Bug fixes belong at the layer where the defect actually lives. Fix generic HMM
 code when its contract or implementation is wrong, even if one experiment

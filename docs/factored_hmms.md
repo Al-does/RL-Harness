@@ -14,7 +14,7 @@ task without a second environment runtime.
 - With no couplings, the prior, transition, and unmerged emission arrays are
   exact Kronecker products.
 
-RLlib recipes use the import-path factory:
+Recipes can use the import-path factory:
 
 ```python
 env_config = {

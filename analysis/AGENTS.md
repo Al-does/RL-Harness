@@ -6,9 +6,7 @@ files supply model- and task-specific adapters.
 ## Appropriate contents
 
 - run, result, metric, and checkpoint discovery;
-- public RLlib/Tune checkpoint loading;
-- portable module-only checkpoints (`analysis/portable_checkpoint.py`) that
-  restore without starting Ray or environment runners;
+- offline analysis of JAX model snapshots;
 - generic rollout collection with injected adapters;
 - affine/linear probes and train/test splitting;
 - generic metrics such as R² and conditional residual R²;
@@ -32,9 +30,9 @@ A reusable probe separates:
 5. experiment-specific reporting.
 
 Initially accept ordinary callables for representation and target extraction.
-For example, an experiment may call `module.encode_step(...)`. Do not add a
-formal model-representation protocol until real incompatible consumers require
-one.
+For example, an experiment can call `output, memory = model.step(params, memory, obs)`
+and extract `output.features`. Add a formal model-representation protocol only
+when incompatible consumers require one.
 
 Compute activations on demand from a loaded model. Do not retain them in
 rollout or replay storage by default.
@@ -45,17 +43,17 @@ private fields such as `_s`, `_filter`, or `_obs_token`.
 
 ## Artifact boundary
 
-For JAX runs, read the resolved metadata with
+Find complete training checkpoints with
+`analysis.checkpoints.discover_checkpoints(source)` and read their metadata with
 `harness.jax_checkpoints.read_checkpoint_metadata(path)`. Rebuild the model
 template from the recipe and call `load_model_snapshot(path, template)`
 inside `jax.default_device(jax.devices("cpu")[0])` for CPU analysis.
 The model projection needs only `metadata.json` and `model.bin`. Use the
-full checkpoint for training recovery. Historical RLlib studies use the
-legacy extra and their existing readers.
+full checkpoint for training recovery.
 
 Analysis should consume a small generic run/artifact interface exposing:
 
-- manifest and resolved trial config;
+- manifest and resolved recipe settings;
 - metric records;
 - checkpoint discovery/loading;
 - results and artifacts paths.
@@ -68,9 +66,8 @@ format.
 
 Add a generic analysis helper only when its inputs and outputs can be described
 without a named task. Keep complete report workflows, task thresholds, target
-semantics, and figure composition in the experiment layer. Legacy checkpoint helpers
-must use public RLlib/Tune APIs and the current run/artifact contract. Do not
-add compatibility reconstruction for obsolete experiment schemas.
+semantics, and figure composition in the experiment layer. Use the public
+checkpoint APIs in `harness.jax_checkpoints`.
 
 Analysis-time CPU/NumPy conversion is acceptable where the computation is
 genuinely offline. Never move such conversions into model or Learner hot paths.

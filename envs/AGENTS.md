@@ -30,11 +30,10 @@ For interactive Gymnasium stepping of a discrete JAX environment, wrap it
 with `envs.jax_gym.JaxGymEnv(env)`. It defaults to flat float32 observations
 in [0, 1] and exposes the current device state for inspection.
 
-## Gymnasium and RLlib environments
+## Gymnasium environments
 
 - Implement the Gymnasium API.
-- Accept validated behavior through `env_config` supplied by
-  `AlgorithmConfig.environment(...)`.
+- Validate the configuration supplied to the environment constructor.
 - Keep defaults explicit and deterministic under a supplied seed.
 - Expose correct observation and action spaces.
 - Keep reusable filters, wrappers, solvers, and analytic baselines with their
@@ -71,7 +70,7 @@ analysis must not read private attributes such as `_s` or `_filter`.
 ## Boundaries and tests
 
 Environment packages may contain environment-focused tests and reusable
-domain solver tests. Move model, RLModule, Learner, probe-pipeline, and training
+domain solver tests. Move model, learner, probe-pipeline, and training
 tests to their owning packages.
 
 Training loops and supervised workflows do not belong under `envs/`. Keep

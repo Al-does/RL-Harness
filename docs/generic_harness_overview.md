@@ -31,17 +31,11 @@ another level in a deep base-class tree. Concrete experiment classes compose
 the required pieces at the leaf. The generic library should not pre-build the
 combinatorial cross-product of every model, head, loss, and algorithm.
 
-Mixins are one useful mechanism, not the default answer to every abstraction.
-Use them where framework hooks must cooperate through `super()`. Prefer plain
-functions and contained modules when inheritance provides no clear benefit.
-
 ## Generic packages
 
-- `learners/` contains reusable models, collectors and learner updates,
-  including legacy RLlib integrations. Model dimensions and behavior use validated
+- `learners/` contains reusable models, collectors and learner updates. Model dimensions and behavior use validated
   configuration rather than experiment-specific subclasses.
-- `losses/` contains reusable objective math and composable Learner
-  extensions. Domain-specific target extraction remains outside generic loss
+- `losses/` contains reusable objective math and auxiliary losses. Domain-specific target extraction remains outside generic loss
   primitives.
 - `envs/` contains reusable JAX simulators, Gymnasium adapters and domain logic.
   Environment behavior is selected through `env_config`. Finite discrete HMM
@@ -54,8 +48,7 @@ functions and contained modules when inheritance provides no clear benefit.
   thin execution helpers. It does not contain scientific choices.
 
 Start new work with the [JAX lifecycle](../harness/AGENTS.md#jax-lifecycle).
-For historical PyTorch and RLlib recipes, install the [legacy dependencies](../README.md#legacy-rllib-recipes)
-and use documented framework extension points.
+For historical PyTorch and RLlib recipes, use [paired revisions](multi_repo.md#choosing-a-harness-revision).
 
 ## Experiments as complete recipes
 
