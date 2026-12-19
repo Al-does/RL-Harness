@@ -278,7 +278,5 @@ def make_ppo(
         )
         return PPOState(params, aux_params, opt_state, rollout, key), metrics
 
-    jax.eval_shape(
-        lambda key: update(init(key)), jax.ShapeDtypeStruct((2,), jnp.uint32)
-    )
+    jax.eval_shape(lambda: update(init(jax.random.key(0))))
     return PPO(init, update, config.batch_size)

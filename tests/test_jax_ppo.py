@@ -292,6 +292,13 @@ def test_masked_heads_share_forward_and_skip_zero_weight():
     assert masked_mean(jnp.array([jnp.nan, 2.0]), jnp.array([False, True])) == 2.0
 
 
+def test_ppo_binding_accepts_typed_four_word_keys():
+    with jax.legacy_prng_key("error"), jax.default_prng_impl("rbg"):
+        ppo = make_ppo(Counter(), MLPActorCritic(1, 2, (8,)), PPOConfig(2, 3))
+        state = ppo.init(jax.random.key(42))
+        assert jax.random.key_data(state.key).shape == (4,)
+
+
 def test_invalid_composition_fails_at_binding():
     env, model = Counter(), MLPActorCritic(1, 2, (8,))
     config = PPOConfig(2, 3, collection="episodes")
