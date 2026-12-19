@@ -23,7 +23,7 @@ analysis settings, phases, gates, or arm metadata to `RunContext`.
 
 - thin CLI and experiment-module loading;
 - runtime directory creation;
-- Ray/Torch/hardware setup;
+- JAX device preflight or legacy Ray/Torch hardware setup;
 - optional Tune and direct-Algorithm helpers;
 - public checkpoint and resume operations;
 - compact provenance manifests;
@@ -32,6 +32,58 @@ analysis settings, phases, gates, or arm metadata to `RunContext`.
 
 The harness must never import a named experiment, MESS3, or a specific
 Learner/loss.
+
+## JAX lifecycle
+
+Compose pure functions in the experiment and pass them to the host loop.
+
+```python
+from harness.jax_runner import run_jax
+
+def run(context):
+    return run_jax(
+        context,
+        init=init,                  # typed JAX key -> state
+        update=update,              # state -> (state, dict[str, scalar])
+        env_steps_per_update=batch,
+        target_env_steps=budget,
+        chunk_size=8,               # maximum updates per device call
+        checkpoint_steps=save_at,   # absolute environment steps
+        model_snapshot=lambda state: state.params,
+        metadata=settings,
+    )
+```
+
+Keep all changing values in a fixed-shape array pytree, including optimizer,
+environment, memory and schedule state. Derive independent streams from the
+root key seeded by `context.seed` using stable purpose IDs with
+`jax.random.fold_in`. Carry the training keys in state. Give evaluation its
+own stream so changing checkpoint cadence cannot perturb training.
+
+The harness JITs a bounded scan and transfers a chunk of scalar metrics at a
+time. It records one row per real update, with exact Python integer lifetime
+`updates` and `env_steps`. These names and `recorded_at` are reserved.
+Keep device schedule arithmetic safe for long runs. The host stops at the
+first whole update meeting the budget. Several thresholds crossed by that
+update share one checkpoint. The result exposes `state`, `updates`,
+`env_steps` and ordered `checkpoints`, starting with initialization or the
+resume source and ending at the actual final step.
+
+Each checkpoint is published by directory rename under the run's ignored
+`checkpoints/`. Pass a checkpoint directory to `--resume-from` with the same
+seed, steps per update and JSON recipe metadata. Include compatibility-sensitive
+settings such as model, preprocessing and optimizer choices there. Initialization
+supplies the expected pytree structure, shapes and dtypes on restore. The
+budget is absolute and may be extended. Use a fresh run directory for outputs.
+
+Use `harness.jax_checkpoints.read_checkpoint_metadata(path)` for progress,
+thresholds and settings. Supplying `model_snapshot` also writes a model-only
+projection. For CPU probes, use `load_model_snapshot(path, template)` from
+the same module on the CPU backend with a matching inference pytree. It
+reads only `metadata.json` and `model.bin`. Full recovery needs `state.bin`.
+The CLI handles configured artifact uploads at run end.
+
+Verify with `JAX_PLATFORMS=cpu uv run --extra jax pytest -q tests/test_jax_runner.py`.
 
 ## Ray lifecycle
 

@@ -1,6 +1,45 @@
-# `learners/` — reusable RLModules and PyTorch components
+# `learners/` — reusable JAX learners, RLModules and PyTorch components
 
-## Layout
+## Functional JAX training
+
+`learners.jax` contains pure actor-critic models, collectors, GAE and PPO.
+An experiment supplies a bound single-environment `reset(key)` and
+`step(key, state, action)` returning the pre-reset observation. For example,
+given a vector observation and discrete actions:
+
+```python
+import jax
+from learners.jax import MLPActorCritic, PPOConfig, make_ppo
+
+model = MLPActorCritic(obs_dim=8, num_actions=3)
+config = PPOConfig(num_envs=32, num_steps=16, num_minibatches=4)
+ppo = make_ppo(env, model, config)
+state = ppo.init(jax.random.key(42))
+state, metrics = jax.jit(ppo.update)(state)
+```
+
+Pass `ppo.update` directly to `jax.lax.scan` for chunks. Counts are per
+update. Accumulate lifetime totals in the host runner. Divide accumulated
+`episode_return_sum` by `episodes` for a pooled mean. With no completions,
+the per-update mean is zero. `state.params` holds the inference parameters.
+Save the entire state for continuation.
+
+Use `collection="episodes"` only for synchronized episodes that always end
+exactly at `num_steps`. Choose `bootstrap_truncations=False` when time caps
+are finite-horizon ends. Streaming resets individual rows and reconstructs
+memory from `model.lookback` raw observations after every update. A model's
+`step` and causal `sequence` must agree across resets, padding and updates.
+Streaming models may supply `rebuild_memory(params, history, lengths)` to
+replay right-aligned history in parallel. Only the last `lengths[i]` rows
+belong to the current episode. The banded `TransformerActorCritic` retains
+`n_layers * context_len` raw observations for this purpose.
+See `jax/models.py` for the structural protocol. Keep privileged targets out
+of both model inputs. See `losses/AGENTS.md` for auxiliary heads.
+
+Keep collection, updates and objective math on device. Keep runtime and
+domain imports outside these packages. Test with inline environments.
+
+## Legacy RLlib layout
 
 ```
 learners/

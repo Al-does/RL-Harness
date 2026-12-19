@@ -799,6 +799,7 @@ def test_edge_simulation_matches_joint_token_destination_probabilities():
 
 @pytest.mark.parametrize("lifecycle", [{"episode_length": 8}, {"episode_length": None, "reset_emission": False}])
 def test_edge_hmm_rllib_env_runner_integration(lifecycle):
+    pytest.importorskip("ray")
     from ray.rllib.algorithms.ppo import PPOConfig
     from ray.rllib.env.single_agent_env_runner import SingleAgentEnvRunner
 

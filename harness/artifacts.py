@@ -89,14 +89,17 @@ def _library_package_info() -> dict[str, Any]:
 
 def _framework_versions() -> dict[str, str | None]:
     versions: dict[str, str | None] = {"python": platform.python_version()}
-    for distribution in ("ray", "torch", "gymnasium", "numpy", "rl-harness"):
+    for distribution in (
+        "jax", "jaxlib", "optax", "ray", "torch", "gymnasium", "numpy", "rl-harness"
+    ):
         try:
             versions[distribution] = metadata.version(distribution)
         except metadata.PackageNotFoundError:
             versions[distribution] = None
     return versions
 
-def _hardware_summary(context: RunContext) -> dict[str, Any]:
+
+def _hardware_summary(context: RunContext, *, runtime: str | None) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "platform": platform.platform(),
         "machine": platform.machine(),
@@ -108,6 +111,16 @@ def _hardware_summary(context: RunContext) -> dict[str, Any]:
             if is_dataclass(context.hardware)
             else str(context.hardware)
         )
+    if runtime == "jax":
+        import jax
+
+        device = jax.config.jax_default_device or jax.local_devices()[0]
+        summary["jax_backend"] = device.platform
+        summary["jax_device"] = device.device_kind
+        summary["jax_device_id"] = device.id
+        summary["jax_enable_x64"] = jax.config.jax_enable_x64
+        summary["jax_default_matmul_precision"] = jax.config.jax_default_matmul_precision
+        return summary
     try:
         import torch
 
@@ -306,7 +319,9 @@ def start_run_manifest(
             "artifacts_dir": context.artifacts_dir,
             "overrides": dict(runtime_overrides or {}),
         },
-        "hardware": _hardware_summary(context),
+        "hardware": _hardware_summary(
+            context, runtime=(runtime_overrides or {}).get("runtime")
+        ),
         "error": None,
     }
     _write_json(artifacts.manifest_path, manifest)

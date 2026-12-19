@@ -10,10 +10,10 @@ changes, and `docs/multi_repo.md` for the two-repo workflow.
 
 - `harness/`: execution mechanics, runtime context, artifacts, hardware, and
   thin CLIs. It must not know any named experiment or environment.
-- `learners/`: reusable RLlib models, Learners, and PyTorch components.
+- `learners/`: reusable models, collectors and algorithm updates.
 - `losses/`: reusable objective primitives and cooperative Learner extensions.
 - `analysis/`: reusable checkpoint, rollout, probe, metric, and plotting tools.
-- `envs/`: reusable Gymnasium environments and domain logic.
+- `envs/`: reusable JAX simulators, Gymnasium adapters and domain logic.
 - `devops/`: infrastructure and remote execution mechanics.
 
 Dependencies flow from experiment repos into this library, never the reverse.
@@ -34,7 +34,8 @@ config, model, Learner, losses, hyperparameters, budget, seed policy, search
 space, and analysis wiring.
 
 Do not recreate `Blueprint`, arm registries, phase schemas, or a parallel
-configuration hierarchy. Build fresh RLlib `AlgorithmConfig` objects directly.
+configuration hierarchy. Compose fresh callables in the recipe. For legacy
+RLlib runs, build fresh `AlgorithmConfig` objects directly.
 
 The default runtime seed is `42`. Runtime seed, smoke, resume, and hardware
 controls may come from the CLI and must be recorded. Avoid arbitrary CLI
@@ -44,21 +45,32 @@ overrides for scientific hyperparameters; edit or create an experiment recipe.
 
 Use this order:
 
-1. Configure an existing Ray, RLlib, Tune, harness, model, loss, environment,
+1. Configure an existing harness, model, loss, environment,
    or analysis component.
 2. Implement a missing reusable underlying concept in this library (PR here).
 3. Keep only the small task adapter in the researcher's experiment repo.
 4. Keep truly idiosyncratic code in the experiment repo and promote it after
    reuse demonstrates a stable abstraction.
 
-Do not build speculative configuration DSLs. Prefer ordinary Python,
-validated component configs, pure functions, `nn.Module` composition,
-callbacks, and documented RLlib extension points. Use mixins only for
-cooperative, orthogonal framework hooks.
+Prefer ordinary Python, validated component configs and pure functions.
+For legacy recipes use `nn.Module` composition, callbacks and documented
+RLlib extension points. Use mixins only for cooperative framework hooks.
+
+## JAX runtime
+
+- Use `--runtime jax` in mixed environments. The CLI preflights the selected
+  CPU or CUDA device before importing a recipe. Test the base install with
+  `uv run --no-dev` and keep Ray and Torch out of JAX import paths.
+- Use explicit keys and array state. Batch environments and compile the
+  rollout and update together. Keep host IO and metric conversion outside
+  the compiled computation.
+- Prototype novel tasks in the experiment repo. Promote proven environments
+  and reusable components with domain tests. Established benchmarks can
+  start in this library.
 
 ## Runtime and artifacts
 
-- Prefer Ray/RLlib/Tune lifecycle tools when they fit without distortion.
+- Use Ray/RLlib/Tune lifecycle tools only for legacy recipes (`legacy` extra).
 - Research gates and phase ordering are never harness requirements.
 - Compact findings live in the experiment repo under `results/`.
 - Put checkpoints, `.pt` files, Tune trial trees, raw rollouts, and large logs
@@ -66,10 +78,11 @@ cooperative, orthogonal framework hooks.
 - Ephemeral GPU machines upload ignored artifact trees to Backblaze B2 before
   teardown when `B2_*` credentials are configured. They must also produce
   required compact results before teardown.
-- Use public RLlib checkpoint APIs; do not reach through private component
+- For legacy runs use public RLlib checkpoint APIs and avoid private component
   attributes.
-- Run manifests record both the experiment-repo commit and this library's
-  commit (and package version when tagged).
+- Run manifests record both Git commits and the installed library version.
+  For reproduction, use the recorded revisions and the experiment lockfile.
+  See `docs/multi_repo.md` for release tags.
 
 ## Analysis
 
@@ -87,8 +100,9 @@ storage unless the experiment explicitly requires exact training-time data.
 - Generic tests use inline fixtures rather than named experiments.
 - Environment tests cover environment/domain behavior.
 - Experiment smoke tests live in the researcher's experiment repo.
-- After changing an extension point, test both isolated composition and one
-  representative RLlib integration path.
+- Extend the existing suite for a specific uncovered failure. Start a new test
+  file only for a distinct responsibility. Exercise changed extension points
+  in isolation and in one integration path for the relevant runtime.
 
 ## Cursor Cloud specific instructions
 
@@ -124,8 +138,8 @@ Notes below are only the non-obvious gotchas for this environment.
 - For RLlib/Tune recipes, Ray is started in-process by the harness and shut
   down at the end; no external Ray cluster is needed and CPU is fine for
   `--smoke`.
-- Smoke/dev runs write throwaway outputs under the experiment leaf's
-  `results/<run-id>/` and `artifacts/<run-id>/`; do not commit artifacts.
+- Local smoke runs write under the experiment leaf's ignored
+  `.smoke/<run-id>/{results,artifacts}/`.
 
 ### Verify changes
 
@@ -134,6 +148,9 @@ Run these before opening a PR to this library:
 ```bash
 # Fast unit, architecture, and integration tests.
 uv run pytest -q -m "not slow"
+
+# Check base-install collection and execution when changing runtime dependencies.
+uv run --isolated --locked --no-dev --with pytest pytest -q -m "not slow"
 ```
 
 If you also changed a personal experiment recipe, smoke it from that repo:
@@ -141,8 +158,8 @@ If you also changed a personal experiment recipe, smoke it from that repo:
 ```bash
 cd ../rl-experiments
 uv run rl-harness \
-  experiments.mess3_belief_geometry_2026_07.reward_only.experiment \
-  --smoke
+  experiments.example_study.smoke.experiment \
+  --runtime jax --smoke --hardware cpu
 ```
 
 ### Environment variables and secrets

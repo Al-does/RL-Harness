@@ -845,8 +845,9 @@ def test_ray_cpu_pool_is_capped_to_container_quota():
     )
 
 
-def test_self_destruct_stages_only_compact_experiment_results(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("remote_exists", [False, True])
+def test_self_destruct_publishes_only_compact_results_to_launch_branch(
+    tmp_path, monkeypatch, remote_exists
 ):
     results_file = (
         tmp_path
@@ -875,11 +876,9 @@ def test_self_destruct_stages_only_compact_experiment_results(
 
     def fake_run(args, cwd=None):
         calls.append((args, cwd))
-        if args[:2] == ["git", "check-ignore"]:
+        if args[:2] == ["git", "check-ignore"] or args[:3] == ["git", "diff", "--cached"]:
             return SimpleNamespace(returncode=1, stdout="", stderr="")
-        if args[:3] == ["git", "diff", "--cached"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="")
-        if args[:3] == ["git", "fetch", "origin"]:
+        if not remote_exists and args[:3] == ["git", "fetch", "origin"]:
             return SimpleNamespace(returncode=1, stdout="", stderr="missing")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -905,6 +904,9 @@ def test_self_destruct_stages_only_compact_experiment_results(
         for call in calls
         if call[0][:2] == ["git", "add"]
     )
+    assert (["git", "push", "origin", "HEAD:refs/heads/cursor/test-branch"], tmp_path) in calls
+    assert ((["git", "merge", "--no-edit", "FETCH_HEAD"], tmp_path) in calls) == remote_exists
+    assert not any(args[:2] == ["git", "rebase"] for args, _ in calls)
 
 
 def test_compact_result_collection_excludes_gitignored_b2_indexes(tmp_path):
@@ -958,51 +960,6 @@ def test_compact_result_collection_excludes_ephemeral_smoke_outputs(tmp_path):
     ephemeral.write_text("{}")
 
     assert collect_compact_result_paths(tmp_path) == [durable]
-
-
-def test_self_destruct_pushes_to_launch_branch_with_merge_not_rebase(
-    tmp_path, monkeypatch
-):
-    results_file = (
-        tmp_path
-        / "experiments"
-        / "study"
-        / "condition"
-        / "results"
-        / "run-1"
-        / "summary.json"
-    )
-    results_file.parent.mkdir(parents=True)
-    results_file.write_text("{}")
-
-    calls = []
-
-    def fake_run(args, cwd=None):
-        calls.append((args, cwd))
-        if args[:2] == ["git", "check-ignore"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="")
-        if args[:3] == ["git", "diff", "--cached"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="")
-        if args[:3] == ["git", "fetch", "origin"]:
-            return SimpleNamespace(returncode=1, stdout="", stderr="missing")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(
-        "devops.vast.self_destruct._run",
-        fake_run,
-    )
-
-    assert push_results(
-        branch="cursor/test-branch",
-        run_name="test",
-        instance_id="1",
-        repo=tmp_path,
-    )
-    assert (
-        ["git", "push", "origin", "HEAD:refs/heads/cursor/test-branch"],
-        tmp_path,
-    ) in calls
-    assert not any(call[0][:2] == ["git", "rebase"] for call in calls)
 
 
 def test_failed_results_push_preserves_box_for_recovery(tmp_path, monkeypatch):
@@ -1316,8 +1273,10 @@ def _record_instance_worker(state_path: str, instance_id: int) -> None:
 def test_concurrent_record_instance_from_processes(tmp_path):
     cfg = VastConfig(STATE_PATH=tmp_path / "state.json")
     state_path = str(cfg.STATE_PATH)
+    # Forking after JAX has started worker threads can deadlock the child.
+    ctx = multiprocessing.get_context("spawn")
     workers = [
-        multiprocessing.Process(
+        ctx.Process(
             target=_record_instance_worker,
             args=(state_path, instance_id),
         )
