@@ -274,8 +274,47 @@ def _deduplicate_alphas(
     )
 
 
-def load_critiques_from_dir(critic_dir: Path) -> list[dict[str, str]]:
-    """Parse Stage 2 critic markdown files (math/science/impl/downstream) into cards."""
+_VERDICT_SEVERITY = {"BLOCK": 3, "CONCERN": 2, "PASS": 1}
+
+
+def _extract_candidate_section(text: str, candidate_name: str) -> str | None:
+    """Return the markdown section whose heading mentions ``candidate_name``, if any."""
+    target = candidate_name.strip().lower()
+    if not target:
+        return None
+    lines = text.splitlines()
+    start_idx: int | None = None
+    start_level = 0
+    for idx, line in enumerate(lines):
+        m = re.match(r"^(#{1,6})\s+(.+)$", line.strip())
+        if not m:
+            continue
+        level = len(m.group(1))
+        heading = m.group(2).strip().lower()
+        if start_idx is None:
+            if target in heading:
+                start_idx = idx + 1
+                start_level = level
+        elif level <= start_level:
+            return "\n".join(lines[start_idx:idx])
+    if start_idx is not None:
+        return "\n".join(lines[start_idx:])
+    return None
+
+
+def load_critiques_from_dir(
+    critic_dir: Path,
+    *,
+    candidate_name: str | None = None,
+) -> list[dict[str, str]]:
+    """Parse Stage 2 critic markdown files (math/science/impl/downstream) into cards.
+
+    When ``candidate_name`` is supplied and matches a markdown heading inside a
+    multi-candidate critic file, only that candidate's section is parsed.
+    Otherwise, if multiple verdicts appear in the file, the strictest verdict
+    (``BLOCK`` > ``CONCERN`` > ``PASS``) is reported so a ``BLOCK`` is never
+    masked by an earlier candidate's ``PASS``.
+    """
     entries: list[dict[str, str]] = []
     for stem, label in (
         ("math", "Math Critic"),
@@ -287,9 +326,18 @@ def load_critiques_from_dir(critic_dir: Path) -> list[dict[str, str]]:
         md_path = critic_dir / f"{stem}.md"
         if not md_path.is_file():
             continue
-        text = md_path.read_text(encoding="utf-8")
-        match = _VERDICT_RE.search(text)
-        verdict = match.group(1) if match else "INFO"
+        full_text = md_path.read_text(encoding="utf-8")
+        section = (
+            _extract_candidate_section(full_text, candidate_name)
+            if candidate_name
+            else None
+        )
+        text = section if section is not None else full_text
+        matches = _VERDICT_RE.findall(text)
+        if matches:
+            verdict = max(matches, key=lambda v: _VERDICT_SEVERITY.get(v, 0))
+        else:
+            verdict = "INFO"
         summary_lines: list[str] = []
         for raw_line in text.splitlines():
             line = raw_line.strip()

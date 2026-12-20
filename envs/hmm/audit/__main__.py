@@ -316,8 +316,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 critiques = [dict(item) for item in parsed_crit]
             else:
                 raise ValueError("--critic-json must decode to a JSON object or list")
-        elif args.critic_dir is not None:
-            critiques = load_critiques_from_dir(args.critic_dir)
 
         trainability = (
             load_trainability_artifact(args.trainability)
@@ -361,6 +359,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             entries = []
             for idx, spec_src in enumerate(args.spec):
                 spec = load_spec(spec_src, kwargs=spec_kwargs, overrides=overrides)
+                entry_critiques = critiques
+                if idx == 0 and entry_critiques is None and args.critic_dir is not None:
+                    entry_critiques = load_critiques_from_dir(
+                        args.critic_dir, candidate_name=spec.name
+                    )
                 report = audit_environment(
                     spec,
                     suffix_ks=_parse_ks(args.suffix_ks),
@@ -376,7 +379,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         n_sample_episodes=args.n_sample_episodes,
                         max_episode_steps=args.max_episode_steps,
                         seed=args.seed + idx * 17,
-                        critiques=critiques if idx == 0 else None,
+                        critiques=entry_critiques if idx == 0 else None,
                         trainability=trainability if idx == 0 else None,
                     )
                 )
