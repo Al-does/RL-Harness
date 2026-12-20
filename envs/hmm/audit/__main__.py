@@ -204,9 +204,24 @@ def _build_parser() -> argparse.ArgumentParser:
     p_view.add_argument("--max-cloud-points", type=int, default=2000)
     p_view.add_argument("--n-sample-episodes", type=int, default=2)
     p_view.add_argument("--max-episode-steps", type=int, default=96)
-    p_view.add_argument("--critic-dir", type=Path, default=None)
-    p_view.add_argument("--critic-json", type=Path, default=None)
-    p_view.add_argument("--trainability", type=Path, default=None)
+    p_view.add_argument(
+        "--critic-dir",
+        type=Path,
+        default=None,
+        help="Directory of Stage 2 critic markdown files (attached to the first --spec).",
+    )
+    p_view.add_argument(
+        "--critic-json",
+        type=Path,
+        default=None,
+        help="JSON file with Stage 2 critic entries (attached to the first --spec).",
+    )
+    p_view.add_argument(
+        "--trainability",
+        type=Path,
+        default=None,
+        help="Stage 3 trainability report markdown or JSON (attached to the first --spec).",
+    )
     p_view.add_argument("--title", default=None)
     p_view.add_argument("--description", default=None)
     p_view.add_argument("--output", type=Path, required=True)
@@ -361,8 +376,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         n_sample_episodes=args.n_sample_episodes,
                         max_episode_steps=args.max_episode_steps,
                         seed=args.seed + idx * 17,
-                        critiques=critiques if len(args.spec) == 1 else None,
-                        trainability=trainability if len(args.spec) == 1 else None,
+                        critiques=critiques if idx == 0 else None,
+                        trainability=trainability if idx == 0 else None,
                     )
                 )
             default_title = (
