@@ -26,7 +26,7 @@ _DEFAULT_MAX_ALPHA_VECTORS = 64
 
 _VERDICT_RE = re.compile(r"\b(PASS|CONCERN|BLOCK)\b")
 _DECLARED_VERDICT_RE = re.compile(
-    r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:overall\s+)?verdict(?:\*\*)?\s*[:\-—]\s*`?(PASS|CONCERN|BLOCK)`?\b"
+    r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:overall\s+)?verdict(?:\*\*)?\s*[:\-—]\s*(?:\*\*)?\s*`?(PASS|CONCERN|BLOCK)`?\b"
 )
 _TRAINABILITY_VERDICT_RE = re.compile(
     r"\*\*Verdict:\*\*\s*`?(EASY|MODERATE|DIFFICULT|UNLEARNABLE)`?",
