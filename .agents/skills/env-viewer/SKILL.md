@@ -47,7 +47,7 @@ Run from `Al-does/RL-Harness` (or any experiment repo depending on
 ```bash
 # Single promoted environment with steering, Stage 2 critiques, and Stage 3 trainability
 uv run python -m envs.hmm.audit view \
-  --spec path/or/package.module:spec_factory \
+  --spec package.module:spec_factory \
   --steering \
   --critic-dir <exp_dir>/critiques \
   --trainability <exp_dir>/gpu_screen/trainability_report.md \
@@ -55,13 +55,13 @@ uv run python -m envs.hmm.audit view \
 
 # Compare multiple environments side-by-side
 uv run python -m envs.hmm.audit view \
-  --spec envs.mess3.model:mess3_model \
+  --spec envs.mess3.model:passive_model \
   --spec envs.gol:gol_model \
   --output <exp_dir>/results/env_comparison.html
 
-# Compare Pareto candidates from a Stage 1 sweep
+# Compare Pareto candidates from a Stage 1 sweep (JSON file or module:factory)
 uv run python -m envs.hmm.audit view \
-  --sweep <exp_dir>/sweep_spec.py:build_sweep \
+  --sweep <exp_dir>/sweep_spec.json \
   --pareto-only \
   --output <exp_dir>/results/pareto_viewer.html
 ```
