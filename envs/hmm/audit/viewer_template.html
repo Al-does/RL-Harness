@@ -979,13 +979,20 @@ footer {
     if (b.qmdp_upper_bound !== null && b.qmdp_upper_bound !== undefined) {
       items.push({ label: "QMDP upper bound", val: b.qmdp_upper_bound * scale, color: "#0284c7", note: "exact_upper" });
     }
-    // Overlay Stage 3 RL models if provided
+    // Overlay Stage 3 RL models if provided (align units with per-step / episode toggle)
     if (env.trainability && Array.isArray(env.trainability.models)) {
+      const explicitUnit = String(env.trainability.return_unit || "").toLowerCase();
+      const refMag = Math.max(Math.abs(b.bayes_value || 0), Math.abs(b.random_value || 0), 1e-6);
       env.trainability.models.forEach((rm) => {
         if (rm.return_mean !== null && rm.return_mean !== undefined && /transformer|memoryless mlp|gru/i.test(rm.name)) {
+          const rawVal = Number(rm.return_mean);
+          const isEpisodeRaw = explicitUnit === "episode" || (explicitUnit !== "per_step" && h > 1 && Math.abs(rawVal) > refMag * 2.5);
+          const alignedVal = isEpisodeRaw
+            ? (state.unit === "episode" ? rawVal : rawVal / h)
+            : rawVal * scale;
           items.push({
             label: `RL: ${rm.name}`,
-            val: Number(rm.return_mean),
+            val: alignedVal,
             color: /transformer/i.test(rm.name) ? "#dc2626" : "#db2777",
             note: rm.probe ? `probe ${rm.probe}` : "Stage 3"
           });
