@@ -25,6 +25,9 @@ _DEFAULT_MAX_EPISODE_STEPS = 96
 _DEFAULT_MAX_ALPHA_VECTORS = 64
 
 _VERDICT_RE = re.compile(r"\b(PASS|CONCERN|BLOCK)\b")
+_DECLARED_VERDICT_RE = re.compile(
+    r"(?im)^\s*(?:[-*]\s*)?(?:\*\*)?(?:overall\s+)?verdict(?:\*\*)?\s*[:\-—]\s*`?(PASS|CONCERN|BLOCK)`?\b"
+)
 _TRAINABILITY_VERDICT_RE = re.compile(
     r"\*\*Verdict:\*\*\s*`?(EASY|MODERATE|DIFFICULT|UNLEARNABLE)`?",
     re.IGNORECASE,
@@ -334,7 +337,8 @@ def load_critiques_from_dir(
             else None
         )
         text = section if section is not None else full_text
-        matches = _VERDICT_RE.findall(text)
+        declared = [v.upper() for v in _DECLARED_VERDICT_RE.findall(text)]
+        matches = declared if declared else _VERDICT_RE.findall(text)
         if matches:
             verdict = max(matches, key=lambda v: _VERDICT_SEVERITY.get(v, 0))
         else:
