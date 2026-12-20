@@ -389,6 +389,7 @@ def build_viewer_environment(
     spec_or_model: AuditSpec | HMMModel,
     report: AuditReport | None = None,
     *,
+    name: str | None = None,
     max_cloud_points: int = _DEFAULT_MAX_CLOUD_POINTS,
     n_sample_episodes: int = _DEFAULT_N_SAMPLE_EPISODES,
     max_episode_steps: int = _DEFAULT_MAX_EPISODE_STEPS,
@@ -471,7 +472,7 @@ def build_viewer_environment(
         )
 
     return {
-        "name": resolved_report.name,
+        "name": str(name) if name is not None else resolved_report.name,
         "labels": {
             "states": state_labels,
             "tokens": token_labels,
@@ -547,6 +548,7 @@ def build_viewer_data_from_sweep(
         build_viewer_environment(
             row.candidate.spec,
             row.report,
+            name=row.candidate.name,
             max_cloud_points=max_cloud_points,
             n_sample_episodes=n_sample_episodes,
             max_episode_steps=max_episode_steps,

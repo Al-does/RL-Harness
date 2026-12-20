@@ -628,9 +628,12 @@ footer {
                   : e.feasible === false
                     ? `<span class="pill fail">Infeasible</span>`
                     : `<span class="pill">Candidate</span>`;
+                const paramStr = e.params && Object.keys(e.params).length
+                  ? `<div class="note" style="margin-top:2px;font-family:var(--font-mono);font-size:11px;">${esc(Object.entries(e.params).map(([k, v]) => `${k}=${v}`).join(", "))}</div>`
+                  : "";
                 return `
                   <tr class="clickable" data-open-env="${idx}">
-                    <td><strong>${esc(e.name)}</strong></td>
+                    <td><strong>${esc(e.name)}</strong>${paramStr}</td>
                     <td>${m.n_states}S · ${m.n_tokens}O · ${m.n_actions}A · ${m.is_controlled ? "ctrl" : "passive"}</td>
                     <td>${status}</td>
                     <td class="num">${fmt(b.bayes_value, 4)}</td>
