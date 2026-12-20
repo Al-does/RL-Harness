@@ -12,6 +12,7 @@ from typing import Any
 
 from envs.hmm.audit.report import audit_environment
 from envs.hmm.audit.spec import AuditSpec, _resolve_symbol, load_spec
+from envs.hmm.model import HMMModel
 from envs.hmm.audit.sweep import (
     DEFAULT_OBJECTIVES,
     InvariantCheck,
@@ -337,12 +338,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.sweep, kwargs=_parse_json_mapping(args.kwargs)
             )
             if overrides:
-                candidates = [
-                    dataclasses.replace(
-                        cand, spec=dataclasses.replace(cand.spec, **overrides)
+                updated_candidates = []
+                for cand in candidates:
+                    base_spec = (
+                        AuditSpec.from_hmm_model(cand.spec, name=cand.name)
+                        if isinstance(cand.spec, HMMModel)
+                        else cand.spec
                     )
-                    for cand in candidates
-                ]
+                    updated_candidates.append(
+                        dataclasses.replace(
+                            cand, spec=dataclasses.replace(base_spec, **overrides)
+                        )
+                    )
+                candidates = updated_candidates
             if args.suffix_ks is not None:
                 audit_kwargs["suffix_ks"] = _parse_ks(args.suffix_ks)
             if args.n_episodes is not None:
