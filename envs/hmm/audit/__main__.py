@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping, Sequence
+import dataclasses
 import json
 from pathlib import Path
 import sys
@@ -197,9 +198,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_view.add_argument("--episode-length", type=int, default=None)
     p_view.add_argument("--delay", type=int, choices=(0, 1), default=None)
     p_view.add_argument("--no-reset-emission", action="store_true")
-    p_view.add_argument("--suffix-ks", default="1,2,3,4")
-    p_view.add_argument("--n-episodes", type=int, default=128)
-    p_view.add_argument("--seed", type=int, default=42)
+    p_view.add_argument("--suffix-ks", default=None)
+    p_view.add_argument("--n-episodes", type=int, default=None)
+    p_view.add_argument("--seed", type=int, default=None)
     p_view.add_argument("--steering", action="store_true")
     p_view.add_argument("--max-cloud-points", type=int, default=2000)
     p_view.add_argument("--n-sample-episodes", type=int, default=2)
@@ -323,14 +324,38 @@ def main(argv: Sequence[str] | None = None) -> int:
             else None
         )
 
+        overrides: dict[str, Any] = {}
+        if args.episode_length is not None:
+            overrides["episode_length"] = args.episode_length
+        if args.delay is not None:
+            overrides["delay"] = args.delay
+        if args.no_reset_emission:
+            overrides["reset_emission"] = False
+
         if args.sweep:
             candidates, objectives, invariants, audit_kwargs = _load_sweep_spec(
                 args.sweep, kwargs=_parse_json_mapping(args.kwargs)
             )
-            audit_kwargs.setdefault("n_episodes", args.n_episodes)
-            audit_kwargs.setdefault("seed", args.seed)
+            if overrides:
+                candidates = [
+                    dataclasses.replace(
+                        cand, spec=dataclasses.replace(cand.spec, **overrides)
+                    )
+                    for cand in candidates
+                ]
+            if args.suffix_ks is not None:
+                audit_kwargs["suffix_ks"] = _parse_ks(args.suffix_ks)
+            if args.n_episodes is not None:
+                audit_kwargs["n_episodes"] = args.n_episodes
+            if args.seed is not None:
+                audit_kwargs["seed"] = args.seed
             if args.steering:
                 audit_kwargs["compute_steering"] = True
+            sweep_seed = (
+                args.seed
+                if args.seed is not None
+                else int(audit_kwargs.get("seed", 42))
+            )
             sweep_result = run_sweep(
                 candidates,
                 objectives=objectives,
@@ -345,16 +370,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_cloud_points=args.max_cloud_points,
                 n_sample_episodes=args.n_sample_episodes,
                 max_episode_steps=args.max_episode_steps,
-                seed=args.seed,
+                seed=sweep_seed,
             )
         else:
-            overrides = {}
-            if args.episode_length is not None:
-                overrides["episode_length"] = args.episode_length
-            if args.delay is not None:
-                overrides["delay"] = args.delay
-            if args.no_reset_emission:
-                overrides["reset_emission"] = False
+            suffix_ks = _parse_ks(
+                args.suffix_ks if args.suffix_ks is not None else "1,2,3,4"
+            )
+            n_episodes = args.n_episodes if args.n_episodes is not None else 128
+            base_seed = args.seed if args.seed is not None else 42
             spec_kwargs = _parse_json_mapping(args.kwargs)
             entries = []
             for idx, spec_src in enumerate(args.spec):
@@ -366,9 +389,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     )
                 report = audit_environment(
                     spec,
-                    suffix_ks=_parse_ks(args.suffix_ks),
-                    n_episodes=args.n_episodes,
-                    seed=args.seed + idx * 17,
+                    suffix_ks=suffix_ks,
+                    n_episodes=n_episodes,
+                    seed=base_seed + idx * 17,
                     compute_steering=args.steering,
                 )
                 entries.append(
@@ -378,7 +401,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         max_cloud_points=args.max_cloud_points,
                         n_sample_episodes=args.n_sample_episodes,
                         max_episode_steps=args.max_episode_steps,
-                        seed=args.seed + idx * 17,
+                        seed=base_seed + idx * 17,
                         critiques=entry_critiques if idx == 0 else None,
                         trainability=trainability if idx == 0 else None,
                     )
