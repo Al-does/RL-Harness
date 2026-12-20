@@ -97,8 +97,7 @@ def _extract_embedded_json(html_text: str) -> dict:
         re.DOTALL,
     )
     assert match is not None, "Missing viewer-data script block"
-    raw = match.group(1).replace(r"<\/", "</").replace(r"<\!--", "<!--")
-    return json.loads(raw)
+    return json.loads(match.group(1))
 
 
 def test_safe_json_for_script_escapes_script_and_comment_sequences():
@@ -115,8 +114,9 @@ def test_safe_json_for_script_escapes_script_and_comment_sequences():
     assert "\u2029" not in encoded
     assert "NaN" not in encoded
     assert "Infinity" not in encoded
-    decoded = json.loads(encoded.replace(r"<\/", "</").replace(r"<\!--", "<!--"))
+    decoded = json.loads(encoded)
     assert decoded["name"] == payload["name"]
+    assert decoded["sep"] == payload["sep"]
     assert decoded["nan_val"] is None
     assert decoded["inf_val"] is None
 

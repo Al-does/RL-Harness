@@ -68,7 +68,7 @@ def safe_json_for_script(data: Any) -> str:
     raw = json.dumps(_sanitize_json(data), separators=(",", ":"), allow_nan=False)
     return (
         raw.replace("</", "<\\/")
-        .replace("<!--", "<\\!--")
+        .replace("<!--", "\\u003c!--")
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
