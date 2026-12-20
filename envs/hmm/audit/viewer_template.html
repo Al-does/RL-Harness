@@ -551,6 +551,14 @@ footer {
     bindEvents(env);
   }
 
+  function getCompareMetric(e, key) {
+    if (key && key.startsWith("objective_values.")) {
+      const m = key.slice("objective_values.".length);
+      return e.objective_values ? e.objective_values[m] : null;
+    }
+    return getPath(e.audit, key);
+  }
+
   function renderCompareView() {
     const metrics = [
       ["baselines.bayes_value", "Bayes return (per-step)"],
@@ -562,6 +570,17 @@ footer {
       ["baselines.action_entropy_bits", "Action entropy H(A)"],
       ["geometry.steering.counterfactual_pair_yield", "Counterfactual pair yield"]
     ];
+    const seenKeys = new Set(metrics.map(([k]) => k));
+    (DATA.sweep_objectives || []).forEach((obj) => {
+      if (!obj || !obj.metric) return;
+      const objKey = `objective_values.${obj.metric}`;
+      const hasValues = ENVS.some((e) => e.objective_values && e.objective_values[obj.metric] !== undefined && e.objective_values[obj.metric] !== null);
+      if (hasValues && !seenKeys.has(objKey)) {
+        seenKeys.add(objKey);
+        const dir = obj.direction ? ` (${obj.direction})` : "";
+        metrics.unshift([objKey, `${obj.label || obj.metric}${dir}`]);
+      }
+    });
     const opts = (sel) => metrics.map(([k, lbl]) =>
       `<option value="${k}" ${sel === k ? "selected" : ""}>${esc(lbl)}</option>`
     ).join("");
@@ -660,8 +679,8 @@ footer {
       name: e.name,
       pareto: !!e.pareto,
       feasible: e.feasible !== false,
-      x: getPath(e.audit, state.compareX),
-      y: getPath(e.audit, state.compareY)
+      x: getCompareMetric(e, state.compareX),
+      y: getCompareMetric(e, state.compareY)
     })).filter((p) => p.x !== null && p.y !== null && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)));
 
     if (!pts.length) {
