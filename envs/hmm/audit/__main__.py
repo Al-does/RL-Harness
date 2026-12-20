@@ -340,15 +340,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             if overrides:
                 updated_candidates = []
                 for cand in candidates:
-                    base_spec = (
-                        AuditSpec.from_hmm_model(cand.spec, name=cand.name)
-                        if isinstance(cand.spec, HMMModel)
-                        else cand.spec
-                    )
-                    updated_candidates.append(
-                        dataclasses.replace(
-                            cand, spec=dataclasses.replace(base_spec, **overrides)
+                    if isinstance(cand.spec, HMMModel):
+                        new_spec = AuditSpec.from_hmm_model(
+                            cand.spec, name=cand.name, **overrides
                         )
+                    else:
+                        new_spec = dataclasses.replace(cand.spec, **overrides)
+                    updated_candidates.append(
+                        dataclasses.replace(cand, spec=new_spec)
                     )
                 candidates = updated_candidates
             if args.suffix_ks is not None:
