@@ -282,6 +282,7 @@ def _extract_candidate_section(text: str, candidate_name: str) -> str | None:
     target = candidate_name.strip().lower()
     if not target:
         return None
+    target_re = re.compile(rf"(?<![a-z0-9_-]){re.escape(target)}(?![a-z0-9_-])")
     lines = text.splitlines()
     start_idx: int | None = None
     start_level = 0
@@ -292,7 +293,7 @@ def _extract_candidate_section(text: str, candidate_name: str) -> str | None:
         level = len(m.group(1))
         heading = m.group(2).strip().lower()
         if start_idx is None:
-            if target in heading:
+            if target_re.search(heading):
                 start_idx = idx + 1
                 start_level = level
         elif level <= start_level:
