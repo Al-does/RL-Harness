@@ -18,6 +18,14 @@ from envs.hmm.audit.sweep import (
     SweepCandidate,
     run_sweep,
 )
+from envs.hmm.audit.viewer import (
+    build_viewer_data,
+    build_viewer_data_from_sweep,
+    build_viewer_environment,
+    load_critiques_from_dir,
+    load_trainability_artifact,
+    write_viewer_html,
+)
 
 
 def _parse_ks(raw: str) -> tuple[int, ...]:
@@ -168,6 +176,40 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=("markdown", "csv", "json"),
         default="markdown",
     )
+
+    p_view = sub.add_parser(
+        "view",
+        help="Generate a self-contained interactive HTML viewer for one or more specs or a sweep.",
+    )
+    p_view.add_argument(
+        "--spec",
+        action="append",
+        default=None,
+        help="Path to a JSON spec file or 'package.module:factory' import path (repeatable).",
+    )
+    p_view.add_argument(
+        "--sweep",
+        default=None,
+        help="Path to a JSON sweep file or 'package.module:sweep_factory' import path.",
+    )
+    p_view.add_argument("--kwargs", default=None)
+    p_view.add_argument("--pareto-only", action="store_true")
+    p_view.add_argument("--episode-length", type=int, default=None)
+    p_view.add_argument("--delay", type=int, choices=(0, 1), default=None)
+    p_view.add_argument("--no-reset-emission", action="store_true")
+    p_view.add_argument("--suffix-ks", default="1,2,3,4")
+    p_view.add_argument("--n-episodes", type=int, default=128)
+    p_view.add_argument("--seed", type=int, default=42)
+    p_view.add_argument("--steering", action="store_true")
+    p_view.add_argument("--max-cloud-points", type=int, default=2000)
+    p_view.add_argument("--n-sample-episodes", type=int, default=2)
+    p_view.add_argument("--max-episode-steps", type=int, default=96)
+    p_view.add_argument("--critic-dir", type=Path, default=None)
+    p_view.add_argument("--critic-json", type=Path, default=None)
+    p_view.add_argument("--trainability", type=Path, default=None)
+    p_view.add_argument("--title", default=None)
+    p_view.add_argument("--description", default=None)
+    p_view.add_argument("--output", type=Path, required=True)
     return parser
 
 
@@ -244,6 +286,98 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stdout.write(csv_text)
         else:
             sys.stdout.write(md_text)
+        return 0
+
+    if args.command == "view":
+        if bool(args.spec) == bool(args.sweep):
+            parser.error("view requires either --spec (one or more) or --sweep, not both")
+
+        critiques = None
+        if args.critic_json is not None:
+            parsed_crit = json.loads(args.critic_json.read_text(encoding="utf-8"))
+            if isinstance(parsed_crit, Mapping):
+                critiques = [dict(parsed_crit)]
+            elif isinstance(parsed_crit, list):
+                critiques = [dict(item) for item in parsed_crit]
+            else:
+                raise ValueError("--critic-json must decode to a JSON object or list")
+        elif args.critic_dir is not None:
+            critiques = load_critiques_from_dir(args.critic_dir)
+
+        trainability = (
+            load_trainability_artifact(args.trainability)
+            if args.trainability is not None
+            else None
+        )
+
+        if args.sweep:
+            candidates, objectives, invariants, audit_kwargs = _load_sweep_spec(
+                args.sweep, kwargs=_parse_json_mapping(args.kwargs)
+            )
+            audit_kwargs.setdefault("n_episodes", args.n_episodes)
+            audit_kwargs.setdefault("seed", args.seed)
+            if args.steering:
+                audit_kwargs["compute_steering"] = True
+            sweep_result = run_sweep(
+                candidates,
+                objectives=objectives,
+                hard_invariants=invariants,
+                audit_kwargs=audit_kwargs,
+            )
+            viewer_data = build_viewer_data_from_sweep(
+                sweep_result,
+                pareto_only=args.pareto_only,
+                title=args.title or "HMM / Transducer Sweep Comparison",
+                description=args.description,
+                max_cloud_points=args.max_cloud_points,
+                n_sample_episodes=args.n_sample_episodes,
+                max_episode_steps=args.max_episode_steps,
+                seed=args.seed,
+            )
+        else:
+            overrides = {}
+            if args.episode_length is not None:
+                overrides["episode_length"] = args.episode_length
+            if args.delay is not None:
+                overrides["delay"] = args.delay
+            if args.no_reset_emission:
+                overrides["reset_emission"] = False
+            spec_kwargs = _parse_json_mapping(args.kwargs)
+            entries = []
+            for idx, spec_src in enumerate(args.spec):
+                spec = load_spec(spec_src, kwargs=spec_kwargs, overrides=overrides)
+                report = audit_environment(
+                    spec,
+                    suffix_ks=_parse_ks(args.suffix_ks),
+                    n_episodes=args.n_episodes,
+                    seed=args.seed + idx * 17,
+                    compute_steering=args.steering,
+                )
+                entries.append(
+                    build_viewer_environment(
+                        spec,
+                        report,
+                        max_cloud_points=args.max_cloud_points,
+                        n_sample_episodes=args.n_sample_episodes,
+                        max_episode_steps=args.max_episode_steps,
+                        seed=args.seed + idx * 17,
+                        critiques=critiques if len(args.spec) == 1 else None,
+                        trainability=trainability if len(args.spec) == 1 else None,
+                    )
+                )
+            default_title = (
+                f"HMM Environment Viewer: {entries[0]['name']}"
+                if len(entries) == 1
+                else f"HMM Environment Comparison ({len(entries)} environments)"
+            )
+            viewer_data = build_viewer_data(
+                entries,
+                title=args.title or default_title,
+                description=args.description,
+            )
+
+        out_path = write_viewer_html(viewer_data, args.output)
+        sys.stdout.write(f"Wrote interactive viewer to {out_path}\n")
         return 0
 
     parser.error(f"unknown command: {args.command}")

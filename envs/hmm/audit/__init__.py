@@ -22,6 +22,16 @@ from envs.hmm.audit.sweep import (
     SweepRow,
     run_sweep,
 )
+from envs.hmm.audit.viewer import (
+    build_viewer_data,
+    build_viewer_data_from_sweep,
+    build_viewer_environment,
+    load_critiques_from_dir,
+    load_trainability_artifact,
+    render_viewer_html,
+    safe_json_for_script,
+    write_viewer_html,
+)
 
 __all__ = [
     "AuditReport",
@@ -42,8 +52,16 @@ __all__ = [
     "analyze_steering",
     "analyze_subspaces",
     "audit_environment",
+    "build_viewer_data",
+    "build_viewer_data_from_sweep",
+    "build_viewer_environment",
     "check_lumpability",
     "evaluate_baselines",
+    "load_critiques_from_dir",
     "load_spec",
+    "load_trainability_artifact",
+    "render_viewer_html",
     "run_sweep",
+    "safe_json_for_script",
+    "write_viewer_html",
 ]

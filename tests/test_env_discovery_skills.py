@@ -24,6 +24,7 @@ EXPECTED_SKILLS = (
     "env-critic-impl",
     "env-critic-downstream",
     "env-gpu-screen",
+    "env-viewer",
 )
 
 EXPECTED_REFERENCES = (
