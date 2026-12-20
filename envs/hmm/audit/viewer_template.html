@@ -1,0 +1,2076 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__VIEWER_TITLE__</title>
+<style>
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --surface-alt: #f0f2f6;
+  --border: #d8dee8;
+  --text: #18212f;
+  --muted: #5a6679;
+  --accent: #2563eb;
+  --accent-soft: #e8f0fe;
+  --pass: #15803d;
+  --pass-bg: #dcfce7;
+  --warn: #b45309;
+  --warn-bg: #fef3c7;
+  --fail: #b91c1c;
+  --fail-bg: #fee2e2;
+  --radius: 10px;
+  --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.app {
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 20px 22px 48px;
+}
+header.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+h1 {
+  margin: 2px 0 4px;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.subtitle {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+}
+.nav-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+.tab-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 6px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tab-btn:hover { background: var(--surface-alt); }
+.tab-btn.active {
+  background: var(--text);
+  color: #fff;
+  border-color: var(--text);
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--surface-alt);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.pill.pass { background: var(--pass-bg); color: var(--pass); border-color: #bbf7d0; }
+.pill.warn { background: var(--warn-bg); color: var(--warn); border-color: #fde68a; }
+.pill.fail { background: var(--fail-bg); color: var(--fail); border-color: #fecaca; }
+.pill.info { background: var(--accent-soft); color: var(--accent); border-color: #bfdbfe; }
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  box-shadow: var(--shadow);
+}
+.kpi-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.kpi-val {
+  font-size: 19px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  margin-top: 2px;
+}
+.kpi-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(540px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+@media (max-width: 620px) {
+  .grid-2 { grid-template-columns: 1fr; }
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow);
+  margin-bottom: 16px;
+}
+.grid-2 > .card { margin-bottom: 0; }
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.card-head h2 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+select, button.btn, input[type="range"] {
+  font-family: inherit;
+  font-size: 12.5px;
+}
+select {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: var(--surface);
+  color: var(--text);
+}
+button.btn {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-weight: 500;
+}
+button.btn:hover { background: var(--surface-alt); }
+button.btn.primary {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+button.btn.active {
+  background: var(--text);
+  color: #fff;
+  border-color: var(--text);
+}
+.simplex-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 520px) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .simplex-layout { grid-template-columns: 1fr; }
+}
+.canvas-wrap {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+  overflow: hidden;
+}
+canvas.simplex-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: grab;
+}
+canvas.simplex-canvas:active { cursor: grabbing; }
+.color-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: -1px;
+}
+.seq-panel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--bg);
+}
+.seq-readout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+  gap: 6px;
+  margin: 10px 0;
+}
+.seq-cell {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.seq-cell .k { font-size: 10.5px; color: var(--muted); text-transform: uppercase; }
+.seq-cell .v { font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
+.token-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  margin-top: 8px;
+}
+.tok-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  cursor: pointer;
+}
+.tok-chip.past { background: #e8f0fe; border-color: #bfdbfe; }
+.tok-chip.cur { background: var(--text); color: #fff; border-color: var(--text); font-weight: 700; }
+table.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+table.data-table th, table.data-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  white-space: nowrap;
+}
+table.data-table th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: var(--surface-alt);
+  cursor: pointer;
+  user-select: none;
+}
+table.data-table td.num, table.data-table th.num {
+  text-align: right;
+  font-family: var(--font-mono);
+}
+table.data-table tr.clickable:hover { background: var(--accent-soft); cursor: pointer; }
+.table-scroll { overflow-x: auto; }
+.heatmap-table {
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  margin-top: 8px;
+}
+.heatmap-table th, .heatmap-table td {
+  border: 1px solid var(--border);
+  padding: 5px 8px;
+  text-align: right;
+  min-width: 58px;
+}
+.heatmap-table th {
+  background: var(--surface-alt);
+  color: var(--muted);
+  text-align: center;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+}
+.svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+.critic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.critic-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--bg);
+}
+.critic-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.note { color: var(--muted); font-size: 12.5px; margin: 4px 0 0; }
+details { margin-top: 10px; }
+details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+pre.basis {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-x: auto;
+}
+footer {
+  margin-top: 24px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+</style>
+</head>
+<body>
+<div class="app" id="app"></div>
+<script id="viewer-data" type="application/json">/*__VIEWER_DATA__*/null</script>
+<script>
+(() => {
+  "use strict";
+
+  const DATA = JSON.parse(document.getElementById("viewer-data").textContent);
+  const ENVS = DATA.environments || [];
+  const ACTION_COLORS = [
+    "#2563eb", "#dc2626", "#16a34a", "#d97706", "#7c3aed",
+    "#0891b2", "#db2777", "#4f46e5", "#65a30d", "#ea580c"
+  ];
+  const STATE_RGB_BASE = [
+    [220, 38, 38],
+    [22, 163, 74],
+    [37, 99, 235],
+    [217, 119, 6],
+    [124, 58, 237],
+    [8, 145, 178],
+    [219, 39, 119],
+    [101, 163, 13]
+  ];
+
+  const state = {
+    view: ENVS.length > 1 ? "compare" : "env",
+    envIndex: 0,
+    compareX: "dynamics.mixing_time",
+    compareY: "baselines.memoryless_gap",
+    sortCol: "baselines.bayes_value",
+    sortAsc: false,
+    simplexMode: "cloud",
+    colorMode: "state",
+    showRegions: false,
+    showStationary: true,
+    showQuotient: true,
+    highDimMode: "pca",
+    projIdx: [0, 1, 2],
+    epIndex: 0,
+    stepIndex: 0,
+    playing: false,
+    playTimer: null,
+    rotYaw: 0.65,
+    rotPitch: 0.42,
+    returnUnits: "per_step",
+    graphAction: 0,
+    minEdgeWeight: 0.02,
+    matrixTab: "transition",
+    matrixAction: 0,
+    matrixToken: 0,
+    dynAction: -1
+  };
+
+  function esc(s) {
+    return String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function fmt(v, digits = 4) {
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) return "—";
+    const n = Number(v);
+    if (Math.abs(n) > 0 && Math.abs(n) < 1e-4) return n.toExponential(2);
+    return n.toFixed(digits);
+  }
+
+  function getPath(obj, path) {
+    let cur = obj;
+    for (const part of path.split(".")) {
+      if (cur && Object.prototype.hasOwnProperty.call(cur, part)) cur = cur[part];
+      else return null;
+    }
+    return cur;
+  }
+
+  function stateColorRGB(b) {
+    let r = 0, g = 0, bl = 0, w = 0;
+    for (let i = 0; i < b.length; i++) {
+      const p = Math.max(0, Number(b[i]) || 0);
+      const rgb = STATE_RGB_BASE[i % STATE_RGB_BASE.length];
+      r += p * rgb[0];
+      g += p * rgb[1];
+      bl += p * rgb[2];
+      w += p;
+    }
+    if (w > 1e-9) {
+      r /= w; g /= w; bl /= w;
+    }
+    return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(bl)})`;
+  }
+
+  function pointColor(b, a) {
+    if (state.colorMode === "action") {
+      return ACTION_COLORS[a % ACTION_COLORS.length];
+    }
+    if (b.length === 3) {
+      // Canonical light RGB simplex coloring: (b0, b1, b2) -> (R, G, B)
+      const r = Math.round(Math.max(0, Math.min(1, b[0])) * 230 + 10);
+      const g = Math.round(Math.max(0, Math.min(1, b[1])) * 195 + 10);
+      const bl = Math.round(Math.max(0, Math.min(1, b[2])) * 235 + 10);
+      return `rgb(${r},${g},${bl})`;
+    }
+    return stateColorRGB(b);
+  }
+
+  function stopPlay() {
+    state.playing = false;
+    if (state.playTimer) {
+      clearInterval(state.playTimer);
+      state.playTimer = null;
+    }
+  }
+
+  function render() {
+    stopPlay();
+    const root = document.getElementById("app");
+    const env = ENVS[state.envIndex] || ENVS[0];
+    let html = `
+      <header class="topbar">
+        <div>
+          <div class="eyebrow">RL-HARNESS · HMM / TRANSDUCER ENVIRONMENT VIEWER</div>
+          <h1>${esc(DATA.title || "HMM / Transducer Environment Viewer")}</h1>
+          ${DATA.description ? `<p class="subtitle">${esc(DATA.description)}</p>` : ""}
+        </div>
+        <div class="controls">
+          <span class="pill info">${ENVS.length} environment${ENVS.length === 1 ? "" : "s"}</span>
+        </div>
+      </header>
+    `;
+
+    if (ENVS.length > 1) {
+      html += `<nav class="nav-tabs" aria-label="Environment views">`;
+      html += `<button class="tab-btn ${state.view === "compare" ? "active" : ""}" data-nav="compare">Compare (${ENVS.length})</button>`;
+      ENVS.forEach((e, idx) => {
+        const active = state.view === "env" && state.envIndex === idx;
+        const badge = e.pareto ? `<span class="pill pass">Pareto</span>` : "";
+        html += `<button class="tab-btn ${active ? "active" : ""}" data-nav="env" data-idx="${idx}">${esc(e.name)}${badge}</button>`;
+      });
+      html += `</nav>`;
+    }
+
+    if (state.view === "compare" && ENVS.length > 1) {
+      html += renderCompareView();
+    } else if (env) {
+      html += renderEnvView(env);
+    }
+
+    html += `<footer>Self-contained offline viewer generated by <code>envs.hmm.audit.viewer</code> · zero external dependencies</footer>`;
+    root.innerHTML = html;
+    bindEvents(env);
+  }
+
+  function getCompareMetric(e, key) {
+    if (key && key.startsWith("objective_values.")) {
+      const m = key.slice("objective_values.".length);
+      return e.objective_values ? e.objective_values[m] : null;
+    }
+    return getPath(e.audit, key);
+  }
+
+  function renderCompareView() {
+    const metrics = [
+      ["baselines.bayes_value", "Bayes return (per-step)"],
+      ["baselines.memoryless_gap", "Memoryless gap"],
+      ["baselines.constant_gap", "Constant gap"],
+      ["dynamics.mixing_time", "Mixing time"],
+      ["dynamics.mean_dwell_time", "Mean dwell time"],
+      ["dynamics.token_state_mutual_information_bits", "I(S; O) bits"],
+      ["baselines.action_entropy_bits", "Action entropy H(A)"],
+      ["geometry.steering.counterfactual_pair_yield", "Counterfactual pair yield"]
+    ];
+    const seenKeys = new Set(metrics.map(([k]) => k));
+    (DATA.sweep_objectives || []).forEach((obj) => {
+      if (!obj || !obj.metric) return;
+      const objKey = `objective_values.${obj.metric}`;
+      const hasValues = ENVS.some((e) => e.objective_values && e.objective_values[obj.metric] !== undefined && e.objective_values[obj.metric] !== null);
+      if (hasValues && !seenKeys.has(objKey)) {
+        seenKeys.add(objKey);
+        const dir = obj.direction ? ` (${obj.direction})` : "";
+        metrics.unshift([objKey, `${obj.label || obj.metric}${dir}`]);
+      }
+    });
+    const opts = (sel) => metrics.map(([k, lbl]) =>
+      `<option value="${k}" ${sel === k ? "selected" : ""}>${esc(lbl)}</option>`
+    ).join("");
+
+    const sorted = ENVS.map((e, idx) => ({ e, idx })).sort((a, b) => {
+      const va = getPath(a.e.audit, state.sortCol);
+      const vb = getPath(b.e.audit, state.sortCol);
+      const na = va === null || va === undefined ? -Infinity : Number(va);
+      const nb = vb === null || vb === undefined ? -Infinity : Number(vb);
+      return state.sortAsc ? na - nb : nb - na;
+    });
+
+    return `
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head">
+            <h2>Candidate Tradeoff Scatter</h2>
+            <div class="controls">
+              <label>X <select id="cmp-x">${opts(state.compareX)}</select></label>
+              <label>Y <select id="cmp-y">${opts(state.compareY)}</select></label>
+            </div>
+          </div>
+          <div class="svg-wrap">${renderCompareScatterSVG(metrics)}</div>
+          <p class="note">Click any point to inspect that environment in detail. Filled green points mark Pareto-optimal candidates.</p>
+        </section>
+        <section class="card">
+          <div class="card-head">
+            <h2>Reference-Policy Brackets (Per-step)</h2>
+          </div>
+          <div class="svg-wrap">${renderCompareBracketsSVG()}</div>
+          <p class="note">Horizontal span from Random → Constant → Memoryless (k=1) → Bayes reference (and FIB upper bound when controlled).</p>
+        </section>
+      </div>
+      <section class="card">
+        <div class="card-head">
+          <h2>Candidate Summary Table</h2>
+          <span class="note">Click column headers to sort · click a row to inspect</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Candidate</th>
+                <th>Structure</th>
+                <th>Status</th>
+                <th class="num" data-sort="baselines.bayes_value">Bayes</th>
+                <th class="num" data-sort="baselines.memoryless_gap">Mem Gap</th>
+                <th class="num" data-sort="baselines.constant_gap">Const Gap</th>
+                <th class="num" data-sort="dynamics.mixing_time">Mix Time</th>
+                <th class="num" data-sort="dynamics.mean_dwell_time">Dwell</th>
+                <th class="num" data-sort="dynamics.token_state_mutual_information_bits">I(S;O)</th>
+                <th class="num" data-sort="baselines.action_entropy_bits">H(A)</th>
+                <th>Warnings</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted.map(({ e, idx }) => {
+                const m = e.audit.metadata;
+                const d = e.audit.dynamics;
+                const b = e.audit.baselines;
+                const w = e.audit.warnings || [];
+                const status = e.pareto
+                  ? `<span class="pill pass">Pareto</span>`
+                  : e.feasible === false
+                    ? `<span class="pill fail">Infeasible</span>`
+                    : `<span class="pill">Candidate</span>`;
+                const paramStr = e.params && Object.keys(e.params).length
+                  ? `<div class="note" style="margin-top:2px;font-family:var(--font-mono);font-size:11px;">${esc(Object.entries(e.params).map(([k, v]) => `${k}=${v}`).join(", "))}</div>`
+                  : "";
+                return `
+                  <tr class="clickable" data-open-env="${idx}">
+                    <td><strong>${esc(e.name)}</strong>${paramStr}</td>
+                    <td>${m.n_states}S · ${m.n_tokens}O · ${m.n_actions}A · ${m.is_controlled ? "ctrl" : "passive"}</td>
+                    <td>${status}</td>
+                    <td class="num">${fmt(b.bayes_value, 4)}</td>
+                    <td class="num">${fmt(b.memoryless_gap, 4)}</td>
+                    <td class="num">${fmt(b.constant_gap, 4)}</td>
+                    <td class="num">${fmt(d.mixing_time, 2)}</td>
+                    <td class="num">${fmt(d.mean_dwell_time, 2)}</td>
+                    <td class="num">${fmt(d.token_state_mutual_information_bits, 3)}</td>
+                    <td class="num">${fmt(b.action_entropy_bits, 3)}</td>
+                    <td>${w.length ? w.map((x) => `<span class="pill warn">${esc(x)}</span>`).join(" ") : `<span class="pill pass">clean</span>`}</td>
+                  </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderCompareScatterSVG(metrics) {
+    const W = 520, H = 300, pad = { l: 58, r: 24, t: 20, b: 44 };
+    const pts = ENVS.map((e, idx) => ({
+      idx,
+      name: e.name,
+      pareto: !!e.pareto,
+      feasible: e.feasible !== false,
+      x: getCompareMetric(e, state.compareX),
+      y: getCompareMetric(e, state.compareY)
+    })).filter((p) => p.x !== null && p.y !== null && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)));
+
+    if (!pts.length) {
+      return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}"><text x="${W/2}" y="${H/2}" text-anchor="middle" fill="#5a6679">Selected metric not available for these candidates</text></svg>`;
+    }
+
+    const xs = pts.map((p) => Number(p.x));
+    const ys = pts.map((p) => Number(p.y));
+    let xMin = Math.min(...xs), xMax = Math.max(...xs);
+    let yMin = Math.min(...ys), yMax = Math.max(...ys);
+    if (xMax === xMin) { xMin -= 0.5; xMax += 0.5; }
+    if (yMax === yMin) { yMin -= 0.5; yMax += 0.5; }
+    const xPad = (xMax - xMin) * 0.12;
+    const yPad = (yMax - yMin) * 0.14;
+    xMin -= xPad; xMax += xPad; yMin -= yPad; yMax += yPad;
+
+    const sx = (v) => pad.l + ((v - xMin) / (xMax - xMin)) * (W - pad.l - pad.r);
+    const sy = (v) => H - pad.b - ((v - yMin) / (yMax - yMin)) * (H - pad.t - pad.b);
+    const xLabel = (metrics.find((m) => m[0] === state.compareX) || ["", state.compareX])[1];
+    const yLabel = (metrics.find((m) => m[0] === state.compareY) || ["", state.compareY])[1];
+
+    let grid = "";
+    for (let i = 0; i <= 4; i++) {
+      const xv = xMin + (i / 4) * (xMax - xMin);
+      const yv = yMin + (i / 4) * (yMax - yMin);
+      const gx = sx(xv), gy = sy(yv);
+      grid += `<line x1="${gx}" y1="${pad.t}" x2="${gx}" y2="${H-pad.b}" stroke="#e5e9f0" />`;
+      grid += `<text x="${gx}" y="${H-pad.b+15}" text-anchor="middle" font-size="10.5" fill="#5a6679">${fmt(xv, 2)}</text>`;
+      grid += `<line x1="${pad.l}" y1="${gy}" x2="${W-pad.r}" y2="${gy}" stroke="#e5e9f0" />`;
+      grid += `<text x="${pad.l-7}" y="${gy+3}" text-anchor="end" font-size="10.5" fill="#5a6679">${fmt(yv, 2)}</text>`;
+    }
+
+    const dots = pts.map((p) => {
+      const cx = sx(Number(p.x)), cy = sy(Number(p.y));
+      const fill = p.pareto ? "#16a34a" : p.feasible ? "#2563eb" : "#94a3b8";
+      return `<g class="clickable" data-open-env="${p.idx}" style="cursor:pointer">
+        <circle cx="${cx}" cy="${cy}" r="${p.pareto ? 7 : 5.5}" fill="${fill}" stroke="#fff" stroke-width="1.5">
+          <title>${esc(p.name)}: (${fmt(p.x, 4)}, ${fmt(p.y, 4)})</title>
+        </circle>
+        <text x="${cx + 9}" y="${cy + 3}" font-size="11" fill="#18212f">${esc(p.name)}</text>
+      </g>`;
+    }).join("");
+
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">
+      ${grid}
+      <line x1="${pad.l}" y1="${H-pad.b}" x2="${W-pad.r}" y2="${H-pad.b}" stroke="#94a3b8"/>
+      <line x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${H-pad.b}" stroke="#94a3b8"/>
+      <text x="${(pad.l + W - pad.r)/2}" y="${H-8}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#18212f">${esc(xLabel)}</text>
+      <text x="14" y="${(pad.t + H - pad.b)/2}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#18212f" transform="rotate(-90 14 ${(pad.t + H - pad.b)/2})">${esc(yLabel)}</text>
+      ${dots}
+    </svg>`;
+  }
+
+  function renderCompareBracketsSVG() {
+    const W = 520, rowH = 38, pad = { l: 135, r: 24, t: 24, b: 28 };
+    const H = pad.t + pad.b + Math.max(1, ENVS.length) * rowH;
+    const vals = [];
+    ENVS.forEach((e) => {
+      const b = e.audit.baselines;
+      [b.random_value, b.best_constant_value, b.memoryless_value, b.bayes_value, b.fib_upper_bound]
+        .forEach((v) => { if (v !== null && v !== undefined && Number.isFinite(Number(v))) vals.push(Number(v)); });
+    });
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    if (hi === lo) { lo -= 0.5; hi += 0.5; }
+    const span = (hi - lo) * 0.08;
+    lo -= span; hi += span;
+    const sx = (v) => pad.l + ((v - lo) / (hi - lo)) * (W - pad.l - pad.r);
+
+    let rows = "";
+    ENVS.forEach((e, idx) => {
+      const y = pad.t + idx * rowH + rowH / 2;
+      const b = e.audit.baselines;
+      const xR = sx(b.random_value), xC = sx(b.best_constant_value), xM = sx(b.memoryless_value), xB = sx(b.bayes_value);
+      rows += `<text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" font-size="11.5" font-weight="600" fill="#18212f">${esc(e.name)}</text>`;
+      rows += `<line x1="${Math.min(xR, xC, xM, xB)}" y1="${y}" x2="${Math.max(xR, xC, xM, xB)}" y2="${y}" stroke="#cbd5e1" stroke-width="4" stroke-linecap="round"/>`;
+      rows += `<line x1="${xM}" y1="${y}" x2="${xB}" y2="${y}" stroke="#2563eb" stroke-width="4" stroke-linecap="round"/>`;
+      rows += `<circle cx="${xR}" cy="${y}" r="4" fill="#94a3b8"><title>Random: ${fmt(b.random_value)}</title></circle>`;
+      rows += `<circle cx="${xC}" cy="${y}" r="4" fill="#d97706"><title>Best const: ${fmt(b.best_constant_value)}</title></circle>`;
+      rows += `<circle cx="${xM}" cy="${y}" r="4.5" fill="#7c3aed"><title>Memoryless k=1: ${fmt(b.memoryless_value)}</title></circle>`;
+      rows += `<circle cx="${xB}" cy="${y}" r="5.5" fill="#16a34a" stroke="#fff" stroke-width="1"><title>Bayes: ${fmt(b.bayes_value)}</title></circle>`;
+      if (b.fib_upper_bound !== null && b.fib_upper_bound !== undefined) {
+        const xF = sx(b.fib_upper_bound);
+        rows += `<rect x="${xF - 3}" y="${y - 5}" width="6" height="10" fill="#0891b2"><title>FIB upper: ${fmt(b.fib_upper_bound)}</title></rect>`;
+      }
+    });
+
+    let ticks = "";
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + (i / 4) * (hi - lo);
+      const x = sx(v);
+      ticks += `<line x1="${x}" y1="${pad.t-6}" x2="${x}" y2="${H-pad.b}" stroke="#eef1f6"/>`;
+      ticks += `<text x="${x}" y="${H-10}" text-anchor="middle" font-size="10.5" fill="#5a6679">${fmt(v, 2)}</text>`;
+    }
+
+    return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">
+      ${ticks}${rows}
+      <g font-size="10.5" fill="#5a6679">
+        <circle cx="${pad.l}" cy="11" r="3.5" fill="#94a3b8"/><text x="${pad.l+7}" y="14">Random</text>
+        <circle cx="${pad.l+68}" cy="11" r="3.5" fill="#d97706"/><text x="${pad.l+75}" y="14">Constant</text>
+        <circle cx="${pad.l+142}" cy="11" r="4" fill="#7c3aed"/><text x="${pad.l+149}" y="14">Memoryless</text>
+        <circle cx="${pad.l+228}" cy="11" r="4.5" fill="#16a34a"/><text x="${pad.l+235}" y="14">Bayes</text>
+        <rect x="${pad.l+282}" y="7" width="5" height="8" fill="#0891b2"/><text x="${pad.l+291}" y="14">FIB UB</text>
+      </g>
+    </svg>`;
+  }
+
+  function renderEnvView(env) {
+    const m = env.audit.metadata;
+    const d = env.audit.dynamics;
+    const b = env.audit.baselines;
+    const g = env.audit.geometry;
+    const s = g.subspaces;
+    const w = env.audit.warnings || [];
+
+    const pills = [
+      `<span class="pill info">${m.n_states} states · ${m.n_tokens} tokens · ${m.n_actions} actions</span>`,
+      `<span class="pill">${m.is_controlled ? "Controlled" : "Passive"}</span>`,
+      `<span class="pill">${m.is_edge_emitting ? "Edge-emitting" : "State-emitting"}</span>`,
+      `<span class="pill">H = ${m.episode_length} · delay = ${m.delay} · reset_emit = ${m.reset_emission}</span>`,
+      ...(w.length
+        ? w.map((x) => `<span class="pill warn">⚠ ${esc(x)}</span>`)
+        : [`<span class="pill pass">No audit warnings</span>`])
+    ];
+    if (env.trainability && env.trainability.verdict) {
+      const tv = String(env.trainability.verdict).toUpperCase();
+      const cls = tv === "EASY" ? "pass" : tv === "MODERATE" ? "info" : tv === "DIFFICULT" ? "warn" : "fail";
+      pills.push(`<span class="pill ${cls}">Stage 3: ${esc(tv)}</span>`);
+    }
+
+    return `
+      <div class="pill-row">${pills.join("")}</div>
+      <section class="kpi-strip" aria-label="Key metrics">
+        <div class="kpi">
+          <div class="kpi-label">Bayes Return</div>
+          <div class="kpi-val">${fmt(b.bayes_value, 4)}</div>
+          <div class="kpi-sub">ep: ${fmt(b.bayes_episode_return, 2)} (${esc(b.bayes_method)})</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Memoryless Gap</div>
+          <div class="kpi-val">${fmt(b.memoryless_gap, 4)}</div>
+          <div class="kpi-sub">const gap: ${fmt(b.constant_gap, 4)}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Mixing Time</div>
+          <div class="kpi-val">${fmt(d.mixing_time, 2)}</div>
+          <div class="kpi-sub">|λ₂| = ${fmt(d.second_eigenvalue_modulus, 4)} · gap = ${fmt(d.spectral_gap, 4)}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Mean Dwell Time</div>
+          <div class="kpi-val">${fmt(d.mean_dwell_time, 2)}</div>
+          <div class="kpi-sub">${fmt(d.expected_transitions_per_episode, 1)} trans/ep</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Token MI I(S; O)</div>
+          <div class="kpi-val">${fmt(d.token_state_mutual_information_bits, 4)}</div>
+          <div class="kpi-sub">H(O)=${fmt(d.token_entropy_bits, 3)} · H(O|S)=${fmt(d.conditional_token_entropy_bits, 3)}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Action Entropy H(A)</div>
+          <div class="kpi-val">${fmt(b.action_entropy_bits, 3)}</div>
+          <div class="kpi-sub">norm: ${fmt(b.normalized_action_entropy, 3)} · max: ${fmt(b.max_action_frequency, 3)}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Unforced Belief Dim</div>
+          <div class="kpi-val">${s.unforced_belief_dim} / ${s.simplex_dim}</div>
+          <div class="kpi-sub">α rank: ${s.alpha_value_rank} · ctrl rank: ${s.control_rank}</div>
+        </div>
+      </section>
+
+      ${renderSimplexCard(env)}
+
+      <div class="grid-2">
+        ${renderBaselinesCard(env)}
+        ${renderGraphAndMatricesCard(env)}
+      </div>
+
+      ${renderDynamicsAndSubspacesCard(env)}
+      ${g.lumpability ? renderLumpabilityCard(env) : ""}
+      ${g.steering ? renderSteeringCard(env) : ""}
+      ${env.critiques && env.critiques.length ? renderCritiquesCard(env) : ""}
+      ${env.trainability ? renderTrainabilityCard(env) : ""}
+    `;
+  }
+
+  function renderSimplexCard(env) {
+    const nS = env.audit.metadata.n_states;
+    const hasEpisodes = env.episodes && env.episodes.length > 0;
+    const hasQuotient = nS === 3 && env.matrices.aggregation_matrix && env.matrices.aggregation_matrix[0].length === 2;
+    const stateOpts = (sel) => env.labels.states.map((lbl, i) =>
+      `<option value="${i}" ${i === sel ? "selected" : ""}>${esc(lbl)}</option>`
+    ).join("");
+
+    let extraControls = "";
+    if (nS === 2 || nS === 3) {
+      extraControls += `<label><input type="checkbox" id="chk-regions" ${state.showRegions ? "checked" : ""}> Decision regions</label>`;
+    }
+    if (hasQuotient) {
+      extraControls += `<label><input type="checkbox" id="chk-quotient" ${state.showQuotient ? "checked" : ""}> Quotient fibers</label>`;
+    }
+    if (nS === 4) {
+      extraControls += `<button class="btn" id="btn-reset-cam">Reset camera</button>`;
+    }
+    if (nS >= 5) {
+      extraControls += `
+        <label>Projection
+          <select id="sel-highdim">
+            <option value="pca" ${state.highDimMode === "pca" ? "selected" : ""}>3D PCA</option>
+            <option value="tri" ${state.highDimMode === "tri" ? "selected" : ""}>3-State Simplex</option>
+          </select>
+        </label>
+        ${state.highDimMode === "pca"
+          ? `<button class="btn" id="btn-reset-cam">Reset camera</button>`
+          : `<label>States
+               <select id="sel-p0">${stateOpts(state.projIdx[0])}</select>
+               <select id="sel-p1">${stateOpts(state.projIdx[1])}</select>
+               <select id="sel-p2">${stateOpts(state.projIdx[2])}</select>
+             </label>`}`;
+    }
+
+    const ep = hasEpisodes ? env.episodes[Math.min(state.epIndex, env.episodes.length - 1)] : null;
+    const curStep = ep && ep.steps.length ? ep.steps[Math.min(state.stepIndex, ep.steps.length - 1)] : null;
+
+    return `
+      <section class="card">
+        <div class="card-head">
+          <h2>Belief-Simplex Geometry &amp; Sequence Explorer</h2>
+          <div class="controls">
+            <button class="btn ${state.simplexMode === "cloud" ? "active" : ""}" data-smode="cloud">Belief Cloud (${env.cloud.length})</button>
+            ${hasEpisodes ? `<button class="btn ${state.simplexMode === "sequence" ? "active" : ""}" data-smode="sequence">Sequence Explorer</button>` : ""}
+            <label>Color
+              <select id="sel-color">
+                <option value="state" ${state.colorMode === "state" ? "selected" : ""}>State RGB</option>
+                <option value="action" ${state.colorMode === "action" ? "selected" : ""}>Optimal Action</option>
+              </select>
+            </label>
+            <label><input type="checkbox" id="chk-stat" ${state.showStationary ? "checked" : ""}> Stationary π</label>
+            ${extraControls}
+            <button class="btn" id="btn-export-png">Export PNG</button>
+          </div>
+        </div>
+        <div class="simplex-layout">
+          <div>
+            <div class="canvas-wrap">
+              <canvas id="simplex-canvas" class="simplex-canvas" width="520" height="440"></canvas>
+            </div>
+            <div class="color-legend" id="simplex-legend"></div>
+          </div>
+          <div class="seq-panel">
+            ${state.simplexMode === "sequence" && ep && curStep ? `
+              <div class="controls" style="justify-content:space-between; margin-bottom:8px;">
+                <label>Episode
+                  <select id="sel-ep">
+                    ${env.episodes.map((e, i) => `<option value="${i}" ${i === state.epIndex ? "selected" : ""}>Ep ${i + 1} (mean r=${fmt(e.mean_reward, 3)})</option>`).join("")}
+                  </select>
+                </label>
+                <button class="btn primary" id="btn-play">${state.playing ? "Pause" : "Play"}</button>
+              </div>
+              <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted);">
+                Step <strong style="color:var(--text); font-family:var(--font-mono);" id="step-num">${curStep.t}</strong> / ${ep.steps.length - 1}
+                <input id="rng-step" type="range" min="0" max="${ep.steps.length - 1}" value="${curStep.t}" style="flex:1;">
+              </label>
+              <div class="seq-readout" id="seq-readout"></div>
+              <div style="font-size:11.5px; color:var(--muted); margin-top:6px;">Exact belief b<sub>t</sub>:</div>
+              <div id="seq-belief-bars" style="margin-top:4px;"></div>
+              <div style="font-size:11.5px; color:var(--muted); margin-top:8px;">Observed sequence (click any step):</div>
+              <div class="token-strip" id="token-strip"></div>
+            ` : `
+              <h3 style="margin:0 0 6px; font-size:14px;">Filtered Belief Cloud</h3>
+              <p class="note" style="margin-bottom:10px;">
+                ${env.cloud.length} exact action-conditioned Bayesian decision-time beliefs sampled under the Bayes/PBVI reference policy (${env.audit.metadata.is_edge_emitting ? "edge-emitting" : "state-emitting"}, delay=${env.audit.metadata.delay}).
+              </p>
+              <div class="seq-readout">
+                <div class="seq-cell"><div class="k">Simplex Dim</div><div class="v">${nS - 1}</div></div>
+                <div class="seq-cell"><div class="k">α-Vectors</div><div class="v">${env.alphas.vectors.length}</div></div>
+                <div class="seq-cell"><div class="k">Ergodic</div><div class="v">${env.audit.dynamics.is_ergodic ? "yes" : "no"}</div></div>
+                <div class="seq-cell"><div class="k">States</div><div class="v">${nS}</div></div>
+              </div>
+              <p class="note" style="margin-top:10px;">
+                Switch to <strong>Sequence Explorer</strong> to scrub through a trajectory step-by-step (accumulating small dots for past steps 0..t−1 and a ringed marker at t, with no connecting lines).
+                ${nS >= 4 ? " Drag on the canvas to rotate the 3D view." : ""}
+              </p>
+            `}
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderBaselinesCard(env) {
+    const b = env.audit.baselines;
+    const h = b.episode_length;
+    const scale = state.returnUnits === "episode" ? h : 1;
+    const items = [
+      { label: "Random", val: b.random_value * scale, color: "#94a3b8", note: "exact" },
+      { label: `Best const (${env.labels.actions[b.best_constant_action] || b.best_constant_action})`, val: b.best_constant_value * scale, color: "#d97706", note: "exact" },
+      { label: "Memoryless (k=1)", val: b.memoryless_value * scale, color: "#7c3aed", note: b.memoryless_method }
+    ];
+    Object.keys(b.suffix_values || {}).map(Number).sort((a, c) => a - c).forEach((k) => {
+      if (k === 1) return;
+      items.push({
+        label: `Suffix (k=${k})`,
+        val: b.suffix_values[String(k)] * scale,
+        color: "#6366f1",
+        note: (b.suffix_methods || {})[String(k)] || ""
+      });
+    });
+    items.push({
+      label: `Bayes (${b.bayes_method})`,
+      val: b.bayes_value * scale,
+      lo: b.bayes_lower_bound * scale,
+      hi: b.bayes_upper_bound * scale,
+      color: "#16a34a",
+      note: b.bayes_std_error ? `±${fmt(b.bayes_std_error * scale, 4)}` : "exact"
+    });
+    if (b.fib_upper_bound !== null && b.fib_upper_bound !== undefined) {
+      items.push({ label: "FIB upper bound", val: b.fib_upper_bound * scale, color: "#0891b2", note: "exact_upper" });
+    }
+    if (b.qmdp_upper_bound !== null && b.qmdp_upper_bound !== undefined) {
+      items.push({ label: "QMDP upper bound", val: b.qmdp_upper_bound * scale, color: "#0284c7", note: "exact_upper" });
+    }
+    // Overlay Stage 3 RL models if provided (align units with per-step / episode toggle)
+    if (env.trainability && Array.isArray(env.trainability.models)) {
+      const explicitUnit = String(env.trainability.return_unit || "").toLowerCase();
+      const refMag = Math.max(Math.abs(b.bayes_value || 0), Math.abs(b.random_value || 0), 1e-6);
+      env.trainability.models.forEach((rm) => {
+        if (rm.return_mean !== null && rm.return_mean !== undefined && /transformer|memoryless mlp|gru/i.test(rm.name)) {
+          const rawVal = Number(rm.return_mean);
+          const isEpisodeRaw = explicitUnit === "episode" || (explicitUnit !== "per_step" && h > 1 && Math.abs(rawVal) > refMag * 2.5);
+          const alignedVal = isEpisodeRaw
+            ? (state.unit === "episode" ? rawVal : rawVal / h)
+            : rawVal * scale;
+          items.push({
+            label: `RL: ${rm.name}`,
+            val: alignedVal,
+            color: /transformer/i.test(rm.name) ? "#dc2626" : "#db2777",
+            note: rm.probe ? `probe ${rm.probe}` : "Stage 3"
+          });
+        }
+      });
+    }
+
+    const allNums = [];
+    items.forEach((it) => {
+      allNums.push(it.val);
+      if (it.lo !== undefined) allNums.push(it.lo);
+      if (it.hi !== undefined) allNums.push(it.hi);
+    });
+    let lo = Math.min(...allNums), hi = Math.max(...allNums);
+    if (hi === lo) { lo -= 0.5; hi += 0.5; }
+    const padSpan = (hi - lo) * 0.1;
+    lo -= padSpan; hi += padSpan;
+
+    const W = 520, rowH = 28, pad = { l: 155, r: 78, t: 14, b: 24 };
+    const H = pad.t + pad.b + items.length * rowH;
+    const sx = (v) => pad.l + ((v - lo) / (hi - lo)) * (W - pad.l - pad.r);
+
+    let svgRows = "";
+    items.forEach((it, i) => {
+      const y = pad.t + i * rowH + rowH / 2;
+      const x = sx(it.val);
+      svgRows += `<text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" font-size="11.5" fill="#18212f">${esc(it.label)}</text>`;
+      svgRows += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#f0f2f6" stroke-width="6" stroke-linecap="round"/>`;
+      svgRows += `<line x1="${pad.l}" y1="${y}" x2="${x}" y2="${y}" stroke="${it.color}" stroke-width="6" stroke-linecap="round" opacity="0.82"/>`;
+      if (it.lo !== undefined && it.hi !== undefined && it.hi > it.lo + 1e-9) {
+        svgRows += `<line x1="${sx(it.lo)}" y1="${y}" x2="${sx(it.hi)}" y2="${y}" stroke="#14532d" stroke-width="2.5"/>`;
+      }
+      svgRows += `<circle cx="${x}" cy="${y}" r="4" fill="${it.color}" stroke="#fff" stroke-width="1"/>`;
+      svgRows += `<text x="${W - pad.r + 6}" y="${y + 4}" font-size="11" font-family="ui-monospace,monospace" fill="#18212f">${fmt(it.val, 4)}</text>`;
+    });
+
+    const actFreqs = b.action_frequencies || [];
+    const actBars = actFreqs.map((f, i) => {
+      const pct = Math.max(0, Math.min(100, Number(f) * 100));
+      return `<div style="display:flex; align-items:center; gap:8px; margin:4px 0; font-size:12px;">
+        <span style="width:66px; font-family:var(--font-mono); text-align:right;">${esc(env.labels.actions[i] || `A${i}`)}</span>
+        <div style="flex:1; height:12px; background:var(--surface-alt); border-radius:4px; overflow:hidden;">
+          <div style="width:${pct.toFixed(1)}%; height:100%; background:${ACTION_COLORS[i % ACTION_COLORS.length]};"></div>
+        </div>
+        <span style="width:48px; font-family:var(--font-mono); text-align:right;">${pct.toFixed(1)}%</span>
+      </div>`;
+    }).join("");
+
+    return `
+      <section class="card">
+        <div class="card-head">
+          <h2>Horizon-Matched RL Reference Brackets</h2>
+          <div class="controls">
+            <button class="btn ${state.returnUnits === "per_step" ? "active" : ""}" data-units="per_step">Per-step</button>
+            <button class="btn ${state.returnUnits === "episode" ? "active" : ""}" data-units="episode">Episode (H=${h})</button>
+          </div>
+        </div>
+        <div class="svg-wrap">
+          <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${svgRows}</svg>
+        </div>
+        <div class="pill-row" style="margin-top:8px;">
+          <span class="pill info">Memoryless gap: ${fmt(b.memoryless_gap * scale, 4)}</span>
+          <span class="pill">Constant gap: ${fmt(b.constant_gap * scale, 4)}</span>
+          ${b.short_suffix_shortcut ? `<span class="pill warn">Short-suffix shortcut</span>` : ""}
+          ${b.action_collapse ? `<span class="pill warn">Action collapse</span>` : ""}
+        </div>
+        <h3 style="margin:12px 0 4px; font-size:13px;">Optimal Action Frequencies (H(A) = ${fmt(b.action_entropy_bits, 3)} bits)</h3>
+        ${actBars}
+      </section>
+    `;
+  }
+
+  function renderGraphAndMatricesCard(env) {
+    const m = env.audit.metadata;
+    const isCtrl = m.is_controlled;
+    const aIdx = isCtrl ? Math.min(state.graphAction, m.n_actions - 1) : 0;
+    const actOpts = env.labels.actions.map((lbl, i) =>
+      `<option value="${i}" ${i === aIdx ? "selected" : ""}>${esc(lbl)}</option>`
+    ).join("");
+
+    return `
+      <section class="card">
+        <div class="card-head">
+          <h2>Latent State Transition Graph &amp; Kernels</h2>
+          <div class="controls">
+            ${isCtrl ? `<label>Action <select id="sel-graph-act">${actOpts}</select></label>` : ""}
+            <label>Min p <input id="rng-edge" type="range" min="0" max="0.25" step="0.01" value="${state.minEdgeWeight}" style="width:70px;"><span style="font-family:var(--font-mono);">${state.minEdgeWeight.toFixed(2)}</span></label>
+            <button class="btn" id="btn-export-svg">Export SVG</button>
+          </div>
+        </div>
+        <div class="svg-wrap" id="state-graph-wrap">${renderStateGraphSVG(env, aIdx)}</div>
+        <div class="controls" style="margin-top:12px;">
+          <button class="btn ${state.matrixTab === "transition" ? "active" : ""}" data-mtab="transition">Transition T</button>
+          <button class="btn ${state.matrixTab === "emission" ? "active" : ""}" data-mtab="emission">Emission E</button>
+          <button class="btn ${state.matrixTab === "reward" ? "active" : ""}" data-mtab="reward">Reward R(s,a)</button>
+          ${m.is_edge_emitting ? `<button class="btn ${state.matrixTab === "edge" ? "active" : ""}" data-mtab="edge">Edge K<sub>a,o</sub></button>` : ""}
+          ${state.matrixTab === "edge" && m.is_edge_emitting ? `
+            <label>Token <select id="sel-mat-tok">
+              ${env.labels.tokens.map((t, i) => `<option value="${i}" ${i === state.matrixToken ? "selected" : ""}>${esc(t)}</option>`).join("")}
+            </select></label>` : ""}
+        </div>
+        <div class="table-scroll">${renderMatrixHeatmap(env, aIdx)}</div>
+      </section>
+    `;
+  }
+
+  function renderStateGraphSVG(env, aIdx) {
+    const W = 520, H = 260, cx = W / 2, cy = H / 2, R = 84;
+    const nS = env.audit.metadata.n_states;
+    const T = env.matrices.transition_matrices[aIdx] || env.matrices.transition_matrices[0];
+    const edgesMat = env.matrices.edge_matrices ? (env.matrices.edge_matrices[aIdx] || env.matrices.edge_matrices[0]) : null;
+    const pi = env.audit.dynamics.stationary_distribution || [];
+    const dwell = env.audit.dynamics.dwell_times || [];
+
+    const pos = [];
+    for (let i = 0; i < nS; i++) {
+      const ang = -Math.PI / 2 + (2 * Math.PI * i) / nS;
+      pos.push({
+        x: cx + (nS === 1 ? 0 : R * Math.cos(ang)),
+        y: cy + (nS === 1 ? 0 : R * Math.sin(ang)),
+        r: 17 + 12 * Math.sqrt(Math.max(0, Number(pi[i]) || 1 / nS))
+      });
+    }
+
+    let edgeSvg = "";
+    for (let i = 0; i < nS; i++) {
+      for (let j = 0; j < nS; j++) {
+        const p = Number(T[i][j]) || 0;
+        if (p < state.minEdgeWeight) continue;
+        let tokTag = "";
+        if (edgesMat) {
+          const parts = [];
+          for (let o = 0; o < edgesMat.length; o++) {
+            const ko = Number(edgesMat[o][i][j]) || 0;
+            if (ko >= Math.max(0.01, state.minEdgeWeight * 0.5)) {
+              parts.push(`${env.labels.tokens[o]}:${ko.toFixed(2)}`);
+            }
+          }
+          if (parts.length) tokTag = ` [${parts.slice(0, 3).join(",")}]`;
+        }
+        if (i === j) {
+          const ang = -Math.PI / 2 + (2 * Math.PI * i) / nS;
+          const lx = pos[i].x + (pos[i].r + 22) * Math.cos(ang);
+          const ly = pos[i].y + (pos[i].r + 22) * Math.sin(ang);
+          edgeSvg += `<circle cx="${pos[i].x + (pos[i].r + 8) * Math.cos(ang)}" cy="${pos[i].y + (pos[i].r + 8) * Math.sin(ang)}" r="13" fill="none" stroke="#64748b" stroke-width="${1 + 2.5 * p}" opacity="0.8"/>`;
+          edgeSvg += `<text x="${lx}" y="${ly + 3}" text-anchor="middle" font-size="10" font-family="ui-monospace,monospace" fill="#475569">${p.toFixed(2)}${dwell[i] ? ` (τ=${fmt(dwell[i], 1)})` : ""}</text>`;
+        } else {
+          const dx = pos[j].x - pos[i].x, dy = pos[j].y - pos[i].y;
+          const dist = Math.hypot(dx, dy) || 1;
+          const ux = dx / dist, uy = dy / dist;
+          const nx = -uy, ny = ux;
+          const curve = 18;
+          const sx = pos[i].x + ux * pos[i].r + nx * 4;
+          const sy = pos[i].y + uy * pos[i].r + ny * 4;
+          const ex = pos[j].x - ux * (pos[j].r + 6) + nx * 4;
+          const ey = pos[j].y - uy * (pos[j].r + 6) + ny * 4;
+          const mx = (sx + ex) / 2 + nx * curve;
+          const my = (sy + ey) / 2 + ny * curve;
+          edgeSvg += `<path d="M ${sx} ${sy} Q ${mx} ${my} ${ex} ${ey}" fill="none" stroke="#334155" stroke-width="${0.8 + 3.2 * p}" opacity="${0.35 + 0.65 * p}" marker-end="url(#arrow)"><title>${esc(env.labels.states[i])} → ${esc(env.labels.states[j])}: ${p.toFixed(4)}${esc(tokTag)}</title></path>`;
+          edgeSvg += `<text x="${mx}" y="${my}" text-anchor="middle" font-size="10" font-family="ui-monospace,monospace" fill="#1e293b">${p.toFixed(2)}</text>`;
+        }
+      }
+    }
+
+    const nodeSvg = pos.map((pt, i) => {
+      const rgb = STATE_RGB_BASE[i % STATE_RGB_BASE.length];
+      return `<g>
+        <circle cx="${pt.x}" cy="${pt.y}" r="${pt.r}" fill="rgba(${rgb[0]},${rgb[1]},${rgb[2]},0.16)" stroke="rgb(${rgb[0]},${rgb[1]},${rgb[2]})" stroke-width="2.2">
+          <title>${esc(env.labels.states[i])}: π=${fmt(pi[i], 4)}, dwell=${fmt(dwell[i], 2)}</title>
+        </circle>
+        <text x="${pt.x}" y="${pt.y - 2}" text-anchor="middle" font-size="12" font-weight="700" fill="#18212f">${esc(env.labels.states[i])}</text>
+        <text x="${pt.x}" y="${pt.y + 11}" text-anchor="middle" font-size="9.5" font-family="ui-monospace,monospace" fill="#475569">π=${fmt(pi[i], 2)}</text>
+      </g>`;
+    }).join("");
+
+    return `<svg id="state-graph-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155"/>
+        </marker>
+      </defs>
+      ${edgeSvg}${nodeSvg}
+    </svg>`;
+  }
+
+  function renderMatrixHeatmap(env, aIdx) {
+    let mat, rowLabels, colLabels, isReward = false;
+    if (state.matrixTab === "transition") {
+      mat = env.matrices.transition_matrices[aIdx] || env.matrices.transition_matrices[0];
+      rowLabels = env.labels.states;
+      colLabels = env.labels.states;
+    } else if (state.matrixTab === "emission") {
+      mat = env.matrices.emission_matrices[aIdx] || env.matrices.emission_matrices[0];
+      rowLabels = env.labels.states;
+      colLabels = env.labels.tokens;
+    } else if (state.matrixTab === "edge" && env.matrices.edge_matrices) {
+      const kAct = env.matrices.edge_matrices[aIdx] || env.matrices.edge_matrices[0];
+      mat = kAct[Math.min(state.matrixToken, kAct.length - 1)];
+      rowLabels = env.labels.states;
+      colLabels = env.labels.states;
+    } else {
+      mat = env.matrices.reward_matrix;
+      rowLabels = env.labels.states;
+      colLabels = env.labels.actions;
+      isReward = true;
+    }
+
+    const flat = mat.flat().map(Number);
+    const maxAbs = Math.max(1e-9, ...flat.map((v) => Math.abs(v)));
+    return `<table class="heatmap-table">
+      <thead><tr><th></th>${colLabels.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead>
+      <tbody>
+        ${mat.map((row, i) => `<tr><th>${esc(rowLabels[i])}</th>${row.map((val) => {
+          const n = Number(val) || 0;
+          const alpha = isReward ? Math.min(0.45, (Math.abs(n) / maxAbs) * 0.45) : Math.min(0.55, Math.max(0, n) * 0.55);
+          const bg = isReward && n < 0 ? `rgba(220,38,38,${alpha})` : `rgba(37,99,235,${alpha})`;
+          return `<td style="background:${bg};">${fmt(n, 3)}</td>`;
+        }).join("")}</tr>`).join("")}
+      </tbody>
+    </table>`;
+  }
+
+  function renderDynamicsAndSubspacesCard(env) {
+    const d = env.audit.dynamics;
+    const s = env.audit.geometry.subspaces;
+    const pi = (state.dynAction >= 0 && d.per_action_stationary)
+      ? d.per_action_stationary[state.dynAction]
+      : d.stationary_distribution;
+
+    const piBars = (pi || []).map((p, i) => {
+      const pct = Math.max(0, Math.min(100, Number(p) * 100));
+      const rgb = STATE_RGB_BASE[i % STATE_RGB_BASE.length];
+      return `<div style="display:flex; align-items:center; gap:8px; margin:4px 0; font-size:12px;">
+        <span style="width:52px; font-family:var(--font-mono); text-align:right;">${esc(env.labels.states[i])}</span>
+        <div style="flex:1; height:11px; background:var(--surface-alt); border-radius:4px; overflow:hidden;">
+          <div style="width:${pct.toFixed(1)}%; height:100%; background:rgb(${rgb[0]},${rgb[1]},${rgb[2]});"></div>
+        </div>
+        <span style="width:98px; font-family:var(--font-mono); text-align:right;">${fmt(p, 3)} · τ=${fmt(d.dwell_times[i], 1)}</span>
+      </div>`;
+    }).join("");
+
+    const tokBars = (d.token_marginal || []).map((p, i) => {
+      const pFh = (d.finite_horizon_token_marginal || [])[i];
+      return `<div style="display:flex; align-items:center; gap:8px; margin:4px 0; font-size:12px;">
+        <span style="width:52px; font-family:var(--font-mono); text-align:right;">${esc(env.labels.tokens[i])}</span>
+        <div style="flex:1; height:11px; background:var(--surface-alt); border-radius:4px; overflow:hidden;">
+          <div style="width:${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%; height:100%; background:#2563eb;"></div>
+        </div>
+        <span style="width:118px; font-family:var(--font-mono); text-align:right;">π:${fmt(p, 3)} fh:${fmt(pFh, 3)}</span>
+      </div>`;
+    }).join("");
+
+    const svals = d.emission_singular_values || [];
+    const maxSv = Math.max(1e-9, ...svals.map(Number));
+    const svBars = svals.map((sv, i) => `<div style="display:flex; align-items:center; gap:8px; margin:3px 0; font-size:12px;">
+      <span style="width:32px; font-family:var(--font-mono); text-align:right;">σ${i + 1}</span>
+      <div style="flex:1; height:9px; background:var(--surface-alt); border-radius:4px; overflow:hidden;">
+        <div style="width:${((sv / maxSv) * 100).toFixed(1)}%; height:100%; background:#0891b2;"></div>
+      </div>
+      <span style="width:54px; font-family:var(--font-mono); text-align:right;">${fmt(sv, 4)}</span>
+    </div>`).join("");
+
+    const basisBlocks = [
+      ["Immediate reward null basis", s.immediate_null_basis],
+      ["Emission null basis", s.emission_null_basis],
+      ["Unforced belief basis", s.unforced_belief_basis],
+      ["Finite-horizon reward null basis", s.finite_horizon_null_basis]
+    ].filter(([, b]) => Array.isArray(b) && b.length > 0);
+
+    return `
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head">
+            <h2>Dynamics, Mixing &amp; Information Theory</h2>
+            ${d.per_action_stationary ? `
+              <label class="controls">π scope
+                <select id="sel-dyn-act">
+                  <option value="-1" ${state.dynAction < 0 ? "selected" : ""}>Uniform actions</option>
+                  ${env.labels.actions.map((a, i) => `<option value="${i}" ${state.dynAction === i ? "selected" : ""}>Action ${esc(a)}</option>`).join("")}
+                </select>
+              </label>` : ""}
+          </div>
+          <h3 style="margin:0 0 4px; font-size:13px;">Stationary Distribution π &amp; Per-State Dwell Times</h3>
+          ${piBars}
+          <h3 style="margin:12px 0 4px; font-size:13px;">Token Marginal (Stationary vs. Finite-Horizon)</h3>
+          ${tokBars}
+          <div class="pill-row" style="margin-top:8px;">
+            <span class="pill">H(O) = ${fmt(d.token_entropy_bits, 4)} b (${fmt(d.normalized_token_entropy, 3)} norm)</span>
+            <span class="pill">H(O|S) = ${fmt(d.conditional_token_entropy_bits, 4)} b</span>
+            <span class="pill info">I(S;O) = ${fmt(d.token_state_mutual_information_bits, 4)} b</span>
+          </div>
+          <h3 style="margin:10px 0 4px; font-size:13px;">Emission Separability (rank ${d.emission_rank}, cond ${fmt(d.emission_condition_number, 2)}, min TV ${fmt(d.min_pairwise_emission_tv, 3)})</h3>
+          ${svBars}
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h2>Belief Subspaces &amp; Control Rank</h2></div>
+          <table class="data-table">
+            <thead><tr><th>Subspace / Rank Metric</th><th class="num">Value</th><th class="num">Null Dim</th></tr></thead>
+            <tbody>
+              <tr><td>Belief simplex dimension (S − 1)</td><td class="num">${s.simplex_dim}</td><td class="num">—</td></tr>
+              <tr><td>Immediate reward rank</td><td class="num">${s.immediate_reward_rank}</td><td class="num">${s.immediate_null_dim}</td></tr>
+              <tr><td>Emission rank on simplex</td><td class="num">${s.emission_rank_on_simplex}</td><td class="num">${s.emission_null_dim}</td></tr>
+              <tr><td>Alpha value rank</td><td class="num">${s.alpha_value_rank}</td><td class="num">${s.unforced_belief_dim}</td></tr>
+              <tr><td>Alpha decision rank</td><td class="num">${s.alpha_decision_rank}</td><td class="num">—</td></tr>
+              <tr><td>Finite-horizon Krylov reward rank</td><td class="num">${s.finite_horizon_reward_rank}</td><td class="num">${s.finite_horizon_null_dim}</td></tr>
+              <tr><td>Control rank (kernel differences)</td><td class="num">${s.control_rank}</td><td class="num">—</td></tr>
+            </tbody>
+          </table>
+          ${basisBlocks.length ? `
+            <details>
+              <summary>Show orthonormal nullspace basis vectors (${basisBlocks.length})</summary>
+              ${basisBlocks.map(([title, rows]) => `
+                <div style="margin-top:8px; font-size:12px; font-weight:600;">${esc(title)}</div>
+                <pre class="basis">${rows.map((r) => `[${r.map((x) => fmt(x, 4)).join(", ")}]`).join("\n")}</pre>
+              `).join("")}
+            </details>` : `<p class="note" style="margin-top:10px;">All evaluated belief subspaces have zero null dimension.</p>`}
+        </section>
+      </div>
+    `;
+  }
+
+  function renderLumpabilityCard(env) {
+    const lp = env.audit.geometry.lumpability;
+    return `
+      <section class="card">
+        <div class="card-head">
+          <h2>Lumpability &amp; Quotient Structure (${lp.n_fine_states} → ${lp.n_coarse_states} states)</h2>
+          <span class="pill ${lp.is_lumpable ? "pass" : "warn"}">${lp.is_lumpable ? "Exact lumpable" : "Approximate / non-lumpable"} (max ${fmt(lp.overall_max_residual, 4)})</span>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead><tr><th>Component</th><th class="num">Max Residual</th><th class="num">Frobenius Residual</th></tr></thead>
+            <tbody>
+              <tr><td>Transitions T<sub>a</sub> L</td><td class="num">${fmt(lp.transition_max_residual, 5)}</td><td class="num">${fmt(lp.transition_frobenius_residual, 5)}</td></tr>
+              <tr><td>Emissions E<sub>a</sub></td><td class="num">${fmt(lp.emission_max_residual, 5)}</td><td class="num">${fmt(lp.emission_frobenius_residual, 5)}</td></tr>
+              ${lp.edge_max_residual !== null ? `<tr><td>Edge kernels K<sub>a,o</sub> L</td><td class="num">${fmt(lp.edge_max_residual, 5)}</td><td class="num">${fmt(lp.edge_frobenius_residual, 5)}</td></tr>` : ""}
+              <tr><td>Rewards R</td><td class="num">${fmt(lp.reward_max_residual, 5)}</td><td class="num">${fmt(lp.reward_frobenius_residual, 5)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderSteeringCard(env) {
+    const st = env.audit.geometry.steering;
+    const entries = Object.entries(st.boundary_sensitivity_by_delta || {})
+      .map(([d, v]) => [Number(d), Number(v)])
+      .sort((a, b) => a[0] - b[0]);
+
+    const W = 420, H = 160, pad = { l: 46, r: 18, t: 16, b: 30 };
+    const maxD = Math.max(0.01, ...entries.map((e) => e[0]));
+    const sx = (d) => pad.l + (d / maxD) * (W - pad.l - pad.r);
+    const sy = (v) => H - pad.b - Math.max(0, Math.min(1, v)) * (H - pad.t - pad.b);
+    const poly = entries.map(([d, v]) => `${sx(d)},${sy(v)}`).join(" ");
+
+    const supBars = (st.action_support || []).map((p, i) => {
+      const ok = p >= st.support_floor;
+      return `<div style="display:flex; align-items:center; gap:8px; margin:4px 0; font-size:12px;">
+        <span style="width:60px; font-family:var(--font-mono); text-align:right;">${esc(env.labels.actions[i] || `A${i}`)}</span>
+        <div style="flex:1; height:11px; background:var(--surface-alt); border-radius:4px; position:relative; overflow:hidden;">
+          <div style="width:${(Math.min(1, p) * 100).toFixed(1)}%; height:100%; background:${ok ? "#16a34a" : "#94a3b8"};"></div>
+          <div style="position:absolute; left:${(Math.min(1, st.support_floor) * 100).toFixed(1)}%; top:0; bottom:0; width:2px; background:#dc2626;"></div>
+        </div>
+        <span style="width:52px; font-family:var(--font-mono); text-align:right;">${(p * 100).toFixed(1)}%</span>
+      </div>`;
+    }).join("");
+
+    return `
+      <section class="card">
+        <div class="card-head">
+          <h2>Causal-Steering Boundary Sensitivity &amp; Support Yield</h2>
+          <div class="pill-row" style="margin:0;">
+            <span class="pill info">Supported: ${st.n_supported_actions}/${env.audit.metadata.n_actions}</span>
+            <span class="pill">Pair yield: ${fmt(st.counterfactual_pair_yield, 3)}</span>
+            <span class="pill">Median margin: ${fmt(st.median_action_margin, 4)}</span>
+            <span class="pill">Median min-flip: ${fmt(st.min_flip_norm_median, 4)}</span>
+          </div>
+        </div>
+        <div class="grid-2">
+          <div>
+            <h3 style="margin:0 0 6px; font-size:13px;">Action-Flip Sensitivity vs. Perturbation δ</h3>
+            <svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">
+              <line x1="${pad.l}" y1="${H-pad.b}" x2="${W-pad.r}" y2="${H-pad.b}" stroke="#94a3b8"/>
+              <line x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${H-pad.b}" stroke="#94a3b8"/>
+              <polyline points="${poly}" fill="none" stroke="#2563eb" stroke-width="2.5"/>
+              ${entries.map(([d, v]) => `
+                <circle cx="${sx(d)}" cy="${sy(v)}" r="4" fill="#2563eb"><title>δ=${d}: ${(v*100).toFixed(1)}% flip</title></circle>
+                <text x="${sx(d)}" y="${H-10}" text-anchor="middle" font-size="10.5" fill="#5a6679">${d}</text>
+              `).join("")}
+              <text x="${pad.l-6}" y="${sy(1)+4}" text-anchor="end" font-size="10" fill="#5a6679">1.0</text>
+              <text x="${pad.l-6}" y="${sy(0)+4}" text-anchor="end" font-size="10" fill="#5a6679">0.0</text>
+            </svg>
+          </div>
+          <div>
+            <h3 style="margin:0 0 6px; font-size:13px;">Action Support vs. Floor (${(st.support_floor * 100).toFixed(1)}%)</h3>
+            ${supBars}
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderCritiquesCard(env) {
+    return `
+      <section class="card">
+        <div class="card-head"><h2>Stage 2 Multi-Critic Verdicts</h2></div>
+        <div class="critic-grid">
+          ${env.critiques.map((c) => {
+            const v = String(c.verdict || "INFO").toUpperCase();
+            const cls = v === "PASS" ? "pass" : v === "CONCERN" ? "warn" : v === "BLOCK" ? "fail" : "info";
+            return `<div class="critic-card">
+              <div class="critic-card-head"><span>${esc(c.critic)}</span><span class="pill ${cls}">${esc(v)}</span></div>
+              <div class="note">${esc(c.summary)}</div>
+            </div>`;
+          }).join("")}
+        </div>
+      </section>
+    `;
+  }
+
+  function renderTrainabilityCard(env) {
+    const tr = env.trainability;
+    const v = String(tr.verdict || "UNKNOWN").toUpperCase();
+    const cls = v === "EASY" ? "pass" : v === "MODERATE" ? "info" : v === "DIFFICULT" ? "warn" : "fail";
+    return `
+      <section class="card">
+        <div class="card-head">
+          <h2>Stage 3 GPU Trainability Report</h2>
+          <span class="pill ${cls}">${esc(v)}</span>
+        </div>
+        <div class="pill-row">
+          ${tr.transformer_minus_memoryless ? `<span class="pill info">Transformer − Memoryless: ${esc(tr.transformer_minus_memoryless)}</span>` : ""}
+          ${tr.memory_gap_recovered ? `<span class="pill pass">Bayes gap recovered: ${esc(tr.memory_gap_recovered)}</span>` : ""}
+          ${tr.provenance && tr.provenance.backend ? `<span class="pill">${esc(tr.provenance.backend)}</span>` : ""}
+          ${tr.provenance && tr.provenance.seeds ? `<span class="pill">Seeds: ${esc(tr.provenance.seeds)}</span>` : ""}
+        </div>
+        ${Array.isArray(tr.models) && tr.models.length ? `
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>Model / Reference</th><th class="num">Return</th><th>Action Entropy</th><th>Init → Final Probe (1−R²)</th><th>Notes</th></tr></thead>
+              <tbody>
+                ${tr.models.map((rm) => `<tr>
+                  <td><strong>${esc(rm.name)}</strong></td>
+                  <td class="num">${esc(rm.return_raw || fmt(rm.return_mean, 4))}</td>
+                  <td>${esc(rm.action_entropy || "—")}</td>
+                  <td>${esc(rm.probe || "—")}</td>
+                  <td>${esc(rm.notes || "")}</td>
+                </tr>`).join("")}
+              </tbody>
+            </table>
+          </div>` : ""}
+        ${tr.rationale ? `<p class="note" style="margin-top:8px;"><strong>Rationale:</strong> ${esc(tr.rationale)}</p>` : ""}
+      </section>
+    `;
+  }
+
+  // ---- Canvas Simplex Drawing ----
+  function drawSimplex(env) {
+    const canvas = document.getElementById("simplex-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+
+    const nS = env.audit.metadata.n_states;
+    const isSeq = state.simplexMode === "sequence" && env.episodes && env.episodes.length > 0;
+    const ep = isSeq ? env.episodes[Math.min(state.epIndex, env.episodes.length - 1)] : null;
+    const tCur = isSeq && ep ? Math.min(state.stepIndex, ep.steps.length - 1) : -1;
+
+    if (nS === 2) {
+      drawSimplex1D(ctx, W, H, env, isSeq, ep, tCur);
+    } else if (nS === 3) {
+      drawSimplex2D(ctx, W, H, env, isSeq, ep, tCur);
+    } else if (nS === 4) {
+      drawSimplex3D(ctx, W, H, env, isSeq, ep, tCur, false);
+    } else if (state.highDimMode === "tri") {
+      drawHighDimTri(ctx, W, H, env, isSeq, ep, tCur);
+    } else {
+      drawSimplex3D(ctx, W, H, env, isSeq, ep, tCur, true);
+    }
+    updateLegend(env);
+    if (isSeq && ep) updateSequenceReadout(env, ep, tCur);
+  }
+
+  function drawSimplex1D(ctx, W, H, env, isSeq, ep, tCur) {
+    const x0 = 60, x1 = W - 60, yLine = H * 0.68;
+    const sx = (p1) => x0 + Math.max(0, Math.min(1, p1)) * (x1 - x0);
+
+    // Optional decision regions along [0, 1]
+    if (state.showRegions && env.alphas.vectors.length) {
+      const bins = 200;
+      for (let i = 0; i < bins; i++) {
+        const p1 = (i + 0.5) / bins;
+        const b = [1 - p1, p1];
+        let bestA = 0, bestV = -Infinity;
+        env.alphas.vectors.forEach((v, k) => {
+          const sc = v[0] * b[0] + v[1] * b[1];
+          if (sc > bestV) { bestV = sc; bestA = env.alphas.actions[k]; }
+        });
+        ctx.fillStyle = ACTION_COLORS[bestA % ACTION_COLORS.length] + "22";
+        ctx.fillRect(x0 + (i / bins) * (x1 - x0), yLine - 150, (x1 - x0) / bins + 1, 150);
+      }
+    }
+
+    // Density histogram of belief cloud
+    const nBins = 40;
+    const counts = new Array(nBins).fill(0);
+    env.cloud.forEach((pt) => {
+      const idx = Math.min(nBins - 1, Math.max(0, Math.floor((pt.b[1] || 0) * nBins)));
+      counts[idx]++;
+    });
+    const maxC = Math.max(1, ...counts);
+    const barW = (x1 - x0) / nBins;
+    counts.forEach((c, i) => {
+      const bh = (c / maxC) * 130;
+      ctx.fillStyle = "rgba(37, 99, 235, 0.25)";
+      ctx.fillRect(x0 + i * barW, yLine - bh, barW - 1, bh);
+    });
+
+    // Base line
+    ctx.strokeStyle = "#18212f";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(x0, yLine);
+    ctx.lineTo(x1, yLine);
+    ctx.stroke();
+
+    // Points
+    if (!isSeq) {
+      env.cloud.forEach((pt, idx) => {
+        const px = sx(pt.b[1]);
+        const py = yLine + 14 + ((idx * 37) % 44);
+        ctx.fillStyle = pointColor(pt.b, pt.a);
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+    } else if (ep) {
+      for (let t = 0; t <= tCur; t++) {
+        const st = ep.steps[t];
+        const px = sx(st.b[1]);
+        const py = yLine + 24;
+        ctx.fillStyle = pointColor(st.b, st.a);
+        ctx.beginPath();
+        ctx.arc(px, py, t === tCur ? 6.5 : 2.6, 0, Math.PI * 2);
+        ctx.fill();
+        if (t === tCur) {
+          ctx.strokeStyle = "#18212f";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+    }
+
+    if (state.showStationary && env.audit.dynamics.stationary_distribution) {
+      const px = sx(env.audit.dynamics.stationary_distribution[1]);
+      ctx.fillStyle = "#18212f";
+      ctx.beginPath();
+      ctx.moveTo(px, yLine - 9); ctx.lineTo(px + 6, yLine); ctx.lineTo(px, yLine + 9); ctx.lineTo(px - 6, yLine); ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#18212f";
+    ctx.font = "600 13px -apple-system, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(`${env.labels.states[0]} (p=0)`, x0, yLine + 82);
+    ctx.fillText(`${env.labels.states[1]} (p=1)`, x1, yLine + 82);
+    ctx.font = "12px ui-monospace, monospace";
+    ctx.fillStyle = "#5a6679";
+    ctx.fillText("P(state 1 | history)", (x0 + x1) / 2, yLine + 82);
+  }
+
+  function drawSimplex2D(ctx, W, H, env, isSeq, ep, tCur) {
+    const hasQ = state.showQuotient && env.matrices.aggregation_matrix && env.matrices.aggregation_matrix[0].length === 2;
+    const padX = 70, topY = 44, botY = hasQ ? H - 102 : H - 54;
+    const side = Math.min(W - 2 * padX, (botY - topY) * 2 / Math.sqrt(3));
+    const triH = side * Math.sqrt(3) / 2;
+    const cx = W / 2;
+    const V = [
+      [cx - side / 2, topY + triH], // S0 bottom-left
+      [cx + side / 2, topY + triH], // S1 bottom-right
+      [cx, topY]                     // S2 top
+    ];
+    const toXY = (b) => [
+      b[0] * V[0][0] + b[1] * V[1][0] + b[2] * V[2][0],
+      b[0] * V[0][1] + b[1] * V[1][1] + b[2] * V[2][1]
+    ];
+
+    // Optional alpha decision regions
+    if (state.showRegions && env.alphas.vectors.length) {
+      const N = 72;
+      for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N - i; j++) {
+          const b0 = (i + 0.33) / N, b1 = (j + 0.33) / N, b2 = 1 - b0 - b1;
+          if (b2 < 0) continue;
+          let bestA = 0, bestV = -Infinity;
+          env.alphas.vectors.forEach((v, k) => {
+            const sc = v[0] * b0 + v[1] * b1 + v[2] * b2;
+            if (sc > bestV) { bestV = sc; bestA = env.alphas.actions[k]; }
+          });
+          const [px, py] = toXY([b0, b1, b2]);
+          ctx.fillStyle = ACTION_COLORS[bestA % ACTION_COLORS.length] + "28";
+          ctx.fillRect(px - 3, py - 3, 6, 6);
+        }
+      }
+    }
+
+    // Subtle interior grid
+    ctx.strokeStyle = "#e8edf4";
+    ctx.lineWidth = 1;
+    for (let k = 1; k <= 3; k++) {
+      const f = k / 4;
+      const pA = toXY([1 - f, f, 0]), pB = toXY([0, f, 1 - f]);
+      ctx.beginPath(); ctx.moveTo(pA[0], pA[1]); ctx.lineTo(pB[0], pB[1]); ctx.stroke();
+    }
+
+    // Triangle outline
+    ctx.strokeStyle = "#18212f";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(V[0][0], V[0][1]);
+    ctx.lineTo(V[1][0], V[1][1]);
+    ctx.lineTo(V[2][0], V[2][1]);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Points
+    if (!isSeq) {
+      env.cloud.forEach((pt) => {
+        const [px, py] = toXY(pt.b);
+        ctx.fillStyle = pointColor(pt.b, pt.a);
+        ctx.globalAlpha = 0.72;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+    } else if (ep) {
+      // Accumulating small dots for 0..tCur-1, large ringed dot at tCur, NO connecting lines
+      for (let t = 0; t < tCur; t++) {
+        const st = ep.steps[t];
+        const [px, py] = toXY(st.b);
+        ctx.fillStyle = pointColor(st.b, st.a);
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      const cur = ep.steps[tCur];
+      const [cxp, cyp] = toXY(cur.b);
+      ctx.fillStyle = pointColor(cur.b, cur.a);
+      ctx.beginPath();
+      ctx.arc(cxp, cyp, 6.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#18212f";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    // Stationary marker
+    if (state.showStationary && env.audit.dynamics.stationary_distribution) {
+      const [sx, sy] = toXY(env.audit.dynamics.stationary_distribution);
+      ctx.fillStyle = "#18212f";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 7); ctx.lineTo(sx + 6, sy); ctx.lineTo(sx, sy + 7); ctx.lineTo(sx - 6, sy); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    }
+
+    // Vertex labels (cleanly offset, non-overlapping)
+    ctx.fillStyle = "#18212f";
+    ctx.font = "600 13px -apple-system, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(env.labels.states[0], V[0][0] - 10, V[0][1] + 16);
+    ctx.textAlign = "left";
+    ctx.fillText(env.labels.states[1], V[1][0] + 10, V[1][1] + 16);
+    ctx.textAlign = "center";
+    ctx.fillText(env.labels.states[2], V[2][0], V[2][1] - 14);
+
+    // Optional quotient 1-simplex bar below triangle
+    if (hasQ) {
+      const L = env.matrices.aggregation_matrix;
+      const qy = H - 36, qx0 = V[0][0], qx1 = V[1][0];
+      ctx.strokeStyle = "#475569";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(qx0, qy); ctx.lineTo(qx1, qy); ctx.stroke();
+      const pts = isSeq && ep ? ep.steps.slice(0, tCur + 1) : env.cloud.slice(0, 400);
+      pts.forEach((pt, idx) => {
+        const c1 = pt.b[0] * L[0][1] + pt.b[1] * L[1][1] + pt.b[2] * L[2][1];
+        const px = qx0 + Math.max(0, Math.min(1, c1)) * (qx1 - qx0);
+        ctx.fillStyle = pointColor(pt.b, pt.a);
+        ctx.beginPath();
+        ctx.arc(px, qy, isSeq && idx === tCur ? 5.5 : 2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.fillStyle = "#5a6679";
+      ctx.font = "11.5px -apple-system, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("Quotient 1-simplex projection (b · L)", cx, qy + 20);
+    }
+  }
+
+  function drawHighDimTri(ctx, W, H, env, isSeq, ep, tCur) {
+    const [i0, i1, i2] = state.projIdx;
+    const subEnv = {
+      ...env,
+      labels: {
+        ...env.labels,
+        states: [env.labels.states[i0], env.labels.states[i1], env.labels.states[i2]]
+      },
+      audit: {
+        ...env.audit,
+        metadata: { ...env.audit.metadata, n_states: 3 },
+        dynamics: {
+          ...env.audit.dynamics,
+          stationary_distribution: (() => {
+            const p = env.audit.dynamics.stationary_distribution || [];
+            const v = [p[i0] || 0, p[i1] || 0, p[i2] || 0];
+            const sum = v[0] + v[1] + v[2] || 1;
+            return v.map((x) => x / sum);
+          })()
+        }
+      },
+      alphas: { vectors: [], actions: [] },
+      matrices: { ...env.matrices, aggregation_matrix: null },
+      cloud: env.cloud.map((pt) => {
+        const v = [pt.b[i0] || 0, pt.b[i1] || 0, pt.b[i2] || 0];
+        const sum = v[0] + v[1] + v[2] || 1;
+        return { b: v.map((x) => x / sum), a: pt.a };
+      }),
+      episodes: (env.episodes || []).map((e) => ({
+        ...e,
+        steps: e.steps.map((st) => {
+          const v = [st.b[i0] || 0, st.b[i1] || 0, st.b[i2] || 0];
+          const sum = v[0] + v[1] + v[2] || 1;
+          return { ...st, b: v.map((x) => x / sum) };
+        })
+      }))
+    };
+    drawSimplex2D(ctx, W, H, subEnv, isSeq, isSeq ? subEnv.episodes[state.epIndex] : null, tCur);
+  }
+
+  function drawSimplex3D(ctx, W, H, env, isSeq, ep, tCur, usePca) {
+    const cy = Math.cos(state.rotYaw), sy = Math.sin(state.rotYaw);
+    const cp = Math.cos(state.rotPitch), sp = Math.sin(state.rotPitch);
+    const rot = ([x, y, z]) => {
+      const x1 = cy * x + sy * z;
+      const z1 = -sy * x + cy * z;
+      const y2 = cp * y - sp * z1;
+      const z2 = sp * y + cp * z1;
+      return [x1, y2, z2];
+    };
+
+    const TET = [
+      [1, 1, 1],
+      [1, -1, -1],
+      [-1, 1, -1],
+      [-1, -1, 1]
+    ].map(([x, y, z]) => [x / Math.sqrt(3), y / Math.sqrt(3), z / Math.sqrt(3)]);
+
+    const mapPt = (b) => {
+      if (!usePca) {
+        return [
+          b[0]*TET[0][0] + b[1]*TET[1][0] + b[2]*TET[2][0] + b[3]*TET[3][0],
+          b[0]*TET[0][1] + b[1]*TET[1][1] + b[2]*TET[2][1] + b[3]*TET[3][1],
+          b[0]*TET[0][2] + b[1]*TET[1][2] + b[2]*TET[2][2] + b[3]*TET[3][2]
+        ];
+      }
+      const pca = env.pca;
+      if (!pca) return [0, 0, 0];
+      const out = [0, 0, 0];
+      for (let k = 0; k < pca.components.length; k++) {
+        let dot = 0;
+        for (let j = 0; j < b.length; j++) dot += ((b[j] || 0) - (pca.mean[j] || 0)) * pca.components[k][j];
+        out[k] = dot * 1.9;
+      }
+      return out;
+    };
+
+    const scale = Math.min(W, H) * 0.34;
+    const proj = (p3) => {
+      const [rx, ry, rz] = rot(p3);
+      const persp = 3.2 / (3.2 - rz);
+      return [W / 2 + rx * scale * persp, H / 2 - ry * scale * persp, rz];
+    };
+
+    if (!usePca) {
+      // Tetrahedron wireframe
+      const v2 = TET.map(proj);
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < 4; i++) {
+        for (let j = i + 1; j < 4; j++) {
+          ctx.beginPath();
+          ctx.moveTo(v2[i][0], v2[i][1]);
+          ctx.lineTo(v2[j][0], v2[j][1]);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = "#18212f";
+      ctx.font = "600 12px -apple-system, sans-serif";
+      v2.forEach((p, i) => {
+        ctx.fillText(env.labels.states[i], p[0] + 8, p[1] - 6);
+      });
+    } else {
+      // PCA axes
+      const o = proj([0, 0, 0]);
+      [[0.9, 0, 0, "PC1"], [0, 0.9, 0, "PC2"], [0, 0, 0.9, "PC3"]].forEach(([x, y, z, lbl], idx) => {
+        const p = proj([x, y, z]);
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+        const evr = env.pca && env.pca.explained_variance_ratio[idx] !== undefined
+          ? ` (${(env.pca.explained_variance_ratio[idx] * 100).toFixed(0)}%)` : "";
+        ctx.fillStyle = "#5a6679";
+        ctx.font = "11px -apple-system, sans-serif";
+        ctx.fillText(lbl + evr, p[0] + 4, p[1]);
+      });
+    }
+
+    const items = [];
+    if (!isSeq) {
+      env.cloud.forEach((pt) => {
+        const [px, py, pz] = proj(mapPt(pt.b));
+        items.push({ px, py, pz, r: 2.1, color: pointColor(pt.b, pt.a), cur: false });
+      });
+    } else if (ep) {
+      for (let t = 0; t <= tCur; t++) {
+        const st = ep.steps[t];
+        const [px, py, pz] = proj(mapPt(st.b));
+        items.push({ px, py, pz, r: t === tCur ? 6.5 : 2.5, color: pointColor(st.b, st.a), cur: t === tCur });
+      }
+    }
+    items.sort((a, b) => a.pz - b.pz);
+    items.forEach((it) => {
+      ctx.fillStyle = it.color;
+      ctx.globalAlpha = it.cur ? 1 : 0.7;
+      ctx.beginPath();
+      ctx.arc(it.px, it.py, it.r, 0, Math.PI * 2);
+      ctx.fill();
+      if (it.cur) {
+        ctx.strokeStyle = "#18212f";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  function updateLegend(env) {
+    const el = document.getElementById("simplex-legend");
+    if (!el) return;
+    if (state.colorMode === "action") {
+      el.innerHTML = env.labels.actions.map((a, i) =>
+        `<span><i class="swatch" style="background:${ACTION_COLORS[i % ACTION_COLORS.length]}"></i>${esc(a)}</span>`
+      ).join("");
+    } else {
+      el.innerHTML = env.labels.states.slice(0, 8).map((s, i) => {
+        const rgb = STATE_RGB_BASE[i % STATE_RGB_BASE.length];
+        return `<span><i class="swatch" style="background:rgb(${rgb[0]},${rgb[1]},${rgb[2]})"></i>${esc(s)}</span>`;
+      }).join("");
+    }
+  }
+
+  function updateSequenceReadout(env, ep, tCur) {
+    const st = ep.steps[tCur];
+    const stepNum = document.getElementById("step-num");
+    if (stepNum) stepNum.textContent = String(st.t);
+    const readout = document.getElementById("seq-readout");
+    if (readout) {
+      readout.innerHTML = `
+        <div class="seq-cell"><div class="k">Latent s<sub>t</sub></div><div class="v">${esc(env.labels.states[st.s])}</div></div>
+        <div class="seq-cell"><div class="k">Visible o<sub>t</sub></div><div class="v">${st.o === null ? "BOS" : esc(env.labels.tokens[st.o])}</div></div>
+        <div class="seq-cell"><div class="k">Bayes a<sub>t</sub></div><div class="v">${esc(env.labels.actions[st.a])}</div></div>
+        <div class="seq-cell"><div class="k">Reward r<sub>t</sub></div><div class="v">${fmt(st.r, 3)}</div></div>
+      `;
+    }
+    const bars = document.getElementById("seq-belief-bars");
+    if (bars) {
+      bars.innerHTML = st.b.map((p, i) => {
+        const rgb = STATE_RGB_BASE[i % STATE_RGB_BASE.length];
+        return `<div style="display:flex; align-items:center; gap:6px; margin:2px 0; font-size:11.5px;">
+          <span style="width:40px; font-family:var(--font-mono); text-align:right;">${esc(env.labels.states[i])}</span>
+          <div style="flex:1; height:8px; background:#e2e8f0; border-radius:4px; overflow:hidden;">
+            <div style="width:${(Math.max(0, Math.min(1, p)) * 100).toFixed(1)}%; height:100%; background:rgb(${rgb[0]},${rgb[1]},${rgb[2]});"></div>
+          </div>
+          <span style="width:44px; font-family:var(--font-mono); text-align:right;">${fmt(p, 3)}</span>
+        </div>`;
+      }).join("");
+    }
+    const strip = document.getElementById("token-strip");
+    if (strip) {
+      strip.innerHTML = ep.steps.map((step, i) => {
+        const cls = i === tCur ? "cur" : i < tCur ? "past" : "";
+        const tok = step.o === null ? "·" : env.labels.tokens[step.o];
+        return `<span class="tok-chip ${cls}" data-step="${i}" title="t=${i}, o=${esc(tok)}, a=${esc(env.labels.actions[step.a])}">${i}:${esc(tok)}</span>`;
+      }).join("");
+      strip.querySelectorAll(".tok-chip").forEach((chip) => {
+        chip.addEventListener("click", () => {
+          state.stepIndex = Number(chip.dataset.step);
+          const rng = document.getElementById("rng-step");
+          if (rng) rng.value = String(state.stepIndex);
+          drawSimplex(env);
+        });
+      });
+    }
+  }
+
+  function bindEvents(env) {
+    document.querySelectorAll("[data-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.view = btn.dataset.nav;
+        if (btn.dataset.idx !== undefined) {
+          state.envIndex = Number(btn.dataset.idx);
+          state.epIndex = 0; state.stepIndex = 0; state.graphAction = 0; state.dynAction = -1;
+        }
+        render();
+      });
+    });
+    document.querySelectorAll("[data-open-env]").forEach((el) => {
+      el.addEventListener("click", () => {
+        state.view = "env";
+        state.envIndex = Number(el.dataset.openEnv);
+        state.epIndex = 0; state.stepIndex = 0; state.graphAction = 0; state.dynAction = -1;
+        render();
+      });
+    });
+    document.querySelectorAll("[data-sort]").forEach((th) => {
+      th.addEventListener("click", () => {
+        const col = th.dataset.sort;
+        if (state.sortCol === col) state.sortAsc = !state.sortAsc;
+        else { state.sortCol = col; state.sortAsc = false; }
+        render();
+      });
+    });
+    const cmpX = document.getElementById("cmp-x");
+    if (cmpX) cmpX.addEventListener("change", (e) => { state.compareX = e.target.value; render(); });
+    const cmpY = document.getElementById("cmp-y");
+    if (cmpY) cmpY.addEventListener("change", (e) => { state.compareY = e.target.value; render(); });
+
+    if (state.view !== "env" || !env) return;
+
+    document.querySelectorAll("[data-smode]").forEach((btn) => {
+      btn.addEventListener("click", () => { state.simplexMode = btn.dataset.smode; render(); });
+    });
+    document.querySelectorAll("[data-units]").forEach((btn) => {
+      btn.addEventListener("click", () => { state.returnUnits = btn.dataset.units; render(); });
+    });
+    document.querySelectorAll("[data-mtab]").forEach((btn) => {
+      btn.addEventListener("click", () => { state.matrixTab = btn.dataset.mtab; render(); });
+    });
+    const selColor = document.getElementById("sel-color");
+    if (selColor) selColor.addEventListener("change", (e) => { state.colorMode = e.target.value; drawSimplex(env); });
+    const chkStat = document.getElementById("chk-stat");
+    if (chkStat) chkStat.addEventListener("change", (e) => { state.showStationary = e.target.checked; drawSimplex(env); });
+    const chkReg = document.getElementById("chk-regions");
+    if (chkReg) chkReg.addEventListener("change", (e) => { state.showRegions = e.target.checked; drawSimplex(env); });
+    const chkQ = document.getElementById("chk-quotient");
+    if (chkQ) chkQ.addEventListener("change", (e) => { state.showQuotient = e.target.checked; drawSimplex(env); });
+    const selHD = document.getElementById("sel-highdim");
+    if (selHD) selHD.addEventListener("change", (e) => { state.highDimMode = e.target.value; render(); });
+    ["sel-p0", "sel-p1", "sel-p2"].forEach((id, k) => {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener("change", (e) => { state.projIdx[k] = Number(e.target.value); drawSimplex(env); });
+    });
+    const btnCam = document.getElementById("btn-reset-cam");
+    if (btnCam) btnCam.addEventListener("click", () => { state.rotYaw = 0.65; state.rotPitch = 0.42; drawSimplex(env); });
+
+    const selEp = document.getElementById("sel-ep");
+    if (selEp) selEp.addEventListener("change", (e) => { state.epIndex = Number(e.target.value); state.stepIndex = 0; render(); });
+    const rngStep = document.getElementById("rng-step");
+    if (rngStep) rngStep.addEventListener("input", (e) => { state.stepIndex = Number(e.target.value); drawSimplex(env); });
+    const btnPlay = document.getElementById("btn-play");
+    if (btnPlay) {
+      btnPlay.addEventListener("click", () => {
+        if (state.playing) {
+          stopPlay();
+          btnPlay.textContent = "Play";
+        } else {
+          state.playing = true;
+          btnPlay.textContent = "Pause";
+          const ep = env.episodes[state.epIndex];
+          state.playTimer = setInterval(() => {
+            if (!ep || !ep.steps.length) return;
+            state.stepIndex = (state.stepIndex + 1) % ep.steps.length;
+            const r = document.getElementById("rng-step");
+            if (r) r.value = String(state.stepIndex);
+            drawSimplex(env);
+          }, 180);
+        }
+      });
+    }
+
+    const selGA = document.getElementById("sel-graph-act");
+    if (selGA) selGA.addEventListener("change", (e) => { state.graphAction = Number(e.target.value); render(); });
+    const rngEdge = document.getElementById("rng-edge");
+    if (rngEdge) rngEdge.addEventListener("input", (e) => { state.minEdgeWeight = Number(e.target.value); render(); });
+    const selMT = document.getElementById("sel-mat-tok");
+    if (selMT) selMT.addEventListener("change", (e) => { state.matrixToken = Number(e.target.value); render(); });
+    const selDA = document.getElementById("sel-dyn-act");
+    if (selDA) selDA.addEventListener("change", (e) => { state.dynAction = Number(e.target.value); render(); });
+
+    const btnPng = document.getElementById("btn-export-png");
+    if (btnPng) {
+      btnPng.addEventListener("click", () => {
+        const canvas = document.getElementById("simplex-canvas");
+        if (!canvas) return;
+        const link = document.createElement("a");
+        link.download = `${env.name.replace(/[^a-zA-Z0-9_-]+/g, "_")}_simplex.png`;
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+      });
+    }
+    const btnSvg = document.getElementById("btn-export-svg");
+    if (btnSvg) {
+      btnSvg.addEventListener("click", () => {
+        const svg = document.getElementById("state-graph-svg");
+        if (!svg) return;
+        const blob = new Blob([svg.outerHTML], { type: "image/svg+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.download = `${env.name.replace(/[^a-zA-Z0-9_-]+/g, "_")}_graph.svg`;
+        link.href = url;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    }
+
+    // 3D orbit drag for S >= 4
+    const canvas = document.getElementById("simplex-canvas");
+    if (canvas && env.audit.metadata.n_states >= 4) {
+      let dragging = false, lastX = 0, lastY = 0;
+      canvas.addEventListener("mousedown", (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+      window.addEventListener("mouseup", () => { dragging = false; });
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        state.rotYaw += (e.clientX - lastX) * 0.01;
+        state.rotPitch = Math.max(-1.4, Math.min(1.4, state.rotPitch + (e.clientY - lastY) * 0.01));
+        lastX = e.clientX; lastY = e.clientY;
+        drawSimplex(env);
+      });
+    }
+
+    drawSimplex(env);
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

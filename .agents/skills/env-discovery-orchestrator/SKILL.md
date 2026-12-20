@@ -32,14 +32,14 @@ brief.md
   │     ├── env-critic-science    (Frontier)
   │     ├── env-critic-impl       (Mid)
   │     └── env-critic-downstream (Frontier; conditional on brief.md)
-  │     └─► Reconcile verdicts → HUMAN GATE 1 (pick Pareto knee)
+  │     └─► Reconcile verdicts (+ optional `env-viewer` Pareto HTML) → HUMAN GATE 1
   │
   ├─► Stage 3: Event-Driven JAX GPU Screening (`env-gpu-screen`)
   │     spawn GPU Runner with notify_on_response=True and SLEEP (no polling)
   │     └─► Post-Screen Science Critic Check → HUMAN GATE 2 (accept / pivot / scale)
   │
   └─► Stage 4: Promotion
-        env_card.md + RL-Harness PR (reusable domain) + experiment-repo recipe
+        env_card.md + `env-viewer` HTML (`results/env_viewer.html`) + RL-Harness PR + experiment-repo recipe
 ```
 
 ## Subagent Delegation Matrix
@@ -56,6 +56,7 @@ When spawning subagents, always specify: (1) the exact skill to load,
 | 2 | `env-critic-impl` | Mid | `brief.md`, candidate env/task/probe code, `RL-Harness/envs/hmm/` | `critiques/impl.md` only (read-only on code/spec) |
 | 2 | `env-critic-downstream` *(conditional)* | Frontier | `brief.md`, `pareto.csv`, candidate JSONs/code | `critiques/downstream.md` only (read-only on code/spec) |
 | 3 | `env-gpu-screen` | Mid / Lightweight (ops) — escalate to Frontier only on genuine RL plateau | `brief.md`, chosen candidate, `RL-Harness` Vast/RunPod skills | `gpu_screen/results/` compact outputs + `gpu_screen/trainability_report.md` |
+| 4 | `env-viewer` *(also optional at Gate 1)* | Mid / Lightweight | chosen spec(s) / sweep, `critiques/`, `gpu_screen/trainability_report.md` | `results/env_viewer.html` (compact self-contained HTML, ~150–400 KB) |
 
 Invoke `env-critic-downstream` whenever `brief.md` checks causal activation
 steering, zero-shot/few-shot transfer, or counterfactual interventions.
@@ -123,11 +124,19 @@ Once approved at Human Gate 2:
 1. Write `env_card.md` in `<your-experiment-repo>/experiments/env_discovery/<slug>_<YYYY_MM>/`
    summarizing exact parameters, `envs.hmm.audit` scorecard, Stage 2 verdicts,
    and Stage 3 trainability/baseline numbers.
-2. Follow the two-repo boundary (`AGENTS.md`, `docs/multi_repo.md`,
+2. Invoke `env-viewer` (`uv run python -m envs.hmm.audit view ...`) to generate
+   a compact (~150–400 KB) self-contained interactive HTML viewer at
+   `<your-experiment-repo>/experiments/env_discovery/<slug>_<YYYY_MM>/results/env_viewer.html`
+   combining the selected environment's computational-mechanics geometry,
+   horizon-matched RL brackets, Stage 2 critic verdicts, and Stage 3
+   trainability results (plus any comparison candidates), and attach it inline
+   with the final deliverable.
+3. Follow the two-repo boundary (`AGENTS.md`, `docs/multi_repo.md`,
    `envs/hmm/AGENTS.md`):
    - Reusable domain model factory, task, solver, and unit tests → PR to
      `Al-does/RL-Harness` under `envs/<domain>/` (never import harness/learners/
      losses/analysis; never hardcode personal experiment repo names).
-   - Study leaf (`experiment.py`) and compact `results/` → commit to **your
-     experiment repo (fork of `rl-experiments`)**.
-3. Do not merge PRs unless the human explicitly instructs you to.
+   - Study leaf (`experiment.py`) and compact `results/` (including
+     `results/env_viewer.html`) → commit to **your experiment repo (fork of
+     `rl-experiments`)**.
+4. Do not merge PRs unless the human explicitly instructs you to.
